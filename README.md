@@ -35,6 +35,19 @@ from each dataset's own columns, so `python3 usecases.py` runs all of them on ev
 Any CSV dropped in `data/` works without a words file: columns are found by any part of their names, values by
 their own text, and a word two columns share ("salary") asks which one.
 
+## Typos
+
+A speller limited to the words the questions and the data use: a weighted edit distance (a neighbouring key or two
+swapped letters 0.6, a left-out letter 0.8, a doubled letter 0.5), stretched letters ("countttt"), letters and digits run
+together ("top5"), words run together ("surveycycle", "missingvalues"), shorthand ("dist", "freq", "desc"). A real word
+is replaced only by a far more common word one slip away ("fist" -> "first", never "heart" -> "heat"); a tie asks.
+`python3 typos.py` makes 7 kinds of typo in every use case on every dataset (about 2,200 questions):
+
+| typos | same answer as the clean question | asked | wrong |
+|---|---|---|---|
+| tuned on (seed 7) | 99% | 16 | 5 |
+| unseen (seeds 11, 23) | 99% | 33 | 12 of 4,349 |
+
 ## Run
 
 ```

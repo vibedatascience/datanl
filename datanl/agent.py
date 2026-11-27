@@ -419,6 +419,10 @@ class Agent:
         m = spec.get("metric")
         if m and S.roles.get(m) == "rate" and spec["recipe"] in ("breakdown", "summary", "top", "trend") and ns["d"][m].nunique() <= 1:
             spec["metric"] = None  # "heart disease deaths by race": everyone in scope died, so count them
+        if r.get("unsure"):  # a slip that could be two different words: ask with the reading, don't guess
+            self.pending = {"kind": "yesno", "spec": spec, "r": r}
+            return {"outcome": "ask", "chips": ["yes", "no"], "spec": spec,
+                    "say": "I'm not sure what \u201c%s\u201d is. Do you mean: %s?" % ("\u201d, \u201c".join(r["unsure"]), self.words(spec))}
         sure = r["intents"] or r["agg"] or r["by"] or r["rows"] or r.get("filled") or r["follow"]
         if r["unknown"] and (not sure or len(set(r["unknown"])) >= 2):  # two words not understood: say so, don't guess
             self.pending = {"kind": "yesno", "spec": spec, "r": r}

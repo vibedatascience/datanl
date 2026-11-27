@@ -324,7 +324,8 @@ class EDA:
         p = p.sample(min(len(p), 20000), random_state=0)
         Z = (p - p.mean()) / p.std()
         fit_on = Z.sample(min(len(Z), 5000), random_state=1)  # k is chosen on a sample: quick on a small server
-        scores = {{k: silhouette_score(fit_on, KMeans(k, n_init=3, random_state=0).fit_predict(fit_on)) for k in range(2, 7)}}
+        scores = {{k: silhouette_score(fit_on, KMeans(k, n_init=3, random_state=0).fit_predict(fit_on), sample_size=2000, random_state=0)
+                  for k in range(2, 7)}}  # silhouette on 2,000 rows: its distance matrix stays small on a 512 MB server
         k = max(scores, key=scores.get)
         km = KMeans(k, n_init=4, random_state=0).fit(Z)
         lab = km.labels_
