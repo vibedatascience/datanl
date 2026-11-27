@@ -18,6 +18,24 @@ Render web service: build `pip install -r requirements.txt`, start `HOST=0.0.0.0
 Datasets: every `data/<name>.csv` with a `data/<name>.words.md`. Now: TidyTuesday 2026-11-17 cholesterol and mortality
 (NHANES), and NYC flights 2013 (100k-row sample).
 
+## Any CSV
+
+Upload a CSV or paste a link to one (GitHub page links work) on the page. With no words file, `datanl/autowords.py`
+writes one from the data: labels with abbreviations expanded, a thesaurus of what people call common columns and values
+(died: death, mortality; sex: gender; Female: women; price: cost), units, a timeline, bins, outcomes, survey-design
+columns to ignore, what one row is, and example questions. The page shows the file. With `ANTHROPIC_API_KEY` set,
+one model call per dataset adds synonyms, value nicknames and domain questions to that file; questions are still read
+by the deterministic parser.
+
+`python3 autotest.py`: the same questions with the hand-written words file and with the automatic one:
+
+| dataset | questions | same reading with the automatic file |
+|---|---|---|
+| cholesterol_mortality | 44 | 42 (95%) |
+| flights | 68 | 64 (94%) |
+
+The rest ask instead of answering; they need world knowledge ("boston" is BOS, "newark" is EWR).
+
 ## The 100 generic questions
 
 `datanl/catalog.py` holds 100 questions any table should answer, taken from classic Kaggle EDA notebooks and

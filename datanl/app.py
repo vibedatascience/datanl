@@ -4,6 +4,9 @@ A chat page for every dataset in data/ that has a words file: type a question, g
 the table and the code that ran. Standard library server. A dataset is loaded the first time it is asked about."""
 import base64
 import glob
+import io
+import re
+import urllib.request
 import html
 import json
 import os
@@ -17,6 +20,9 @@ from .schema import Schema
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(HERE, "data")
+UPLOADS = os.environ.get("DATANL_UPLOADS", "/tmp/datanl_uploads")
+MAX_BYTES = 15 * 1024 * 1024
+MAX_UPLOADS = 6  # older uploads are dropped from memory on a small server
 ORDER = ["cholesterol_mortality", "flights", "ai_salary_majors", "ikea_seating"]  # the first is the default
 
 
@@ -52,14 +58,57 @@ class App:
         self.about = {n: first_line(os.path.join(DATA, n + ".words.md")) if os.path.exists(os.path.join(DATA, n + ".words.md"))
                       else "%s, no words file: columns are found by their own names" % n for n in self.names}
         self.schemas, self.sessions = {}, {}
+        self.paths = {n: os.path.join(DATA, n + ".csv") for n in self.names}
+        self.uploads = []
+        os.makedirs(UPLOADS, exist_ok=True)
         self.lock = threading.Lock()
         self.out = os.path.join(HERE, "out", "app")
 
     def schema(self, name):
         if name not in self.schemas:
             w = os.path.join(DATA, name + ".words.md")
-            self.schemas[name] = Schema(os.path.join(DATA, name + ".csv"), w if os.path.exists(w) else None)
+            self.schemas[name] = Schema(self.paths[name], w if os.path.exists(w) else None)
         return self.schemas[name]
+
+    def add(self, raw, name):
+        """a CSV from an upload or a link: checked, saved, and given an automatic words file"""
+        import pandas as pd
+        if len(raw) > MAX_BYTES:
+            raise ValueError("over 15 MB; the free server holds smaller files")
+        try:
+            df = pd.read_csv(io.BytesIO(raw), sep=None, engine="python", nrows=5)
+        except Exception as e:
+            raise ValueError("not a readable CSV (%s)" % type(e).__name__)
+        if df.shape[1] < 2 or len(df) < 1 or not all(re.search(r"[A-Za-z0-9]", str(c)) for c in df.columns) or len(str(df.columns[0])) == 1:
+            raise ValueError("a CSV with a header row, at least two columns and some rows, please")
+        slug = re.sub(r"[^a-z0-9]+", "_", os.path.splitext(os.path.basename(name))[0].lower()).strip("_")[:40] or "upload"
+        while slug in self.names and slug not in self.uploads:
+            slug += "_2"
+        path = os.path.join(UPLOADS, slug + ".csv")
+        open(path, "wb").write(raw)
+        with self.lock:
+            self.paths[slug] = path
+            self.schemas.pop(slug, None)
+            if slug not in self.names:
+                self.names.append(slug)
+                self.uploads.append(slug)
+            self.about[slug] = "uploaded: %s" % name
+            while len(self.uploads) > MAX_UPLOADS:
+                old = self.uploads.pop(0)
+                self.names.remove(old)
+                self.schemas.pop(old, None)
+            s = self.schema(slug)
+        return slug
+
+    def fetch(self, url):
+        if not re.match(r"https://[^\s/]+\.[^\s/]+/", url):
+            raise ValueError("an https link to a CSV file, please")
+        if "github.com/" in url and "/blob/" in url:  # a GitHub page link: its raw file
+            url = url.replace("github.com/", "raw.githubusercontent.com/").replace("/blob/", "/")
+        req = urllib.request.Request(url, headers={"User-Agent": "DataNL/1.0"})
+        with urllib.request.urlopen(req, timeout=25) as r:
+            raw = r.read(MAX_BYTES + 1)
+        return self.add(raw, url.rsplit("/", 1)[-1].split("?")[0] or "linked.csv")
 
     def info(self, name):
         s = self.schema(name)
@@ -67,6 +116,7 @@ class App:
         examples = s.examples or [q for g, q, e in uses if q in ("eda", "missing values", "correlation matrix")] + \
             [q for g, q, e in uses if g in ("number", "label", "number by label", "two numbers")][::4][:8]
         return {"name": name, "file": s.name, "about": s.about.strip() or "%s rows of %s" % (f"{len(s.df):,}", s.name),
+                "words": s.words_text, "auto": s.words_auto,
                 "rows": len(s.df), "cols": s.df.shape[1], "examples": examples,
                 "uses": [[g, q] for g, q, e in uses], "columns": [[c, s.label(c), s.roles[c]] for c in s.df.columns if s.roles[c] != "ignore"]}
 
@@ -135,6 +185,24 @@ def handler(app):
             self.send(404, "not found", "text/plain")
 
         def do_POST(self):
+            if self.path.startswith("/api/upload"):
+                n = int(self.headers.get("Content-Length", 0))
+                if n > MAX_BYTES:
+                    return self.send(413, json.dumps({"error": "over 15 MB"}), "application/json")
+                name = (self.path.split("name=", 1)[1] if "name=" in self.path else "upload.csv")
+                name = urllib.request.unquote(name)[:80]
+                try:
+                    slug = app.add(self.rfile.read(n), name)
+                except Exception as e:
+                    return self.send(400, json.dumps({"error": str(e)}), "application/json")
+                return self.send(200, json.dumps({"name": slug}), "application/json")
+            if self.path == "/api/fetch":
+                try:
+                    body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4000)) or b"{}")
+                    slug = app.fetch(str(body.get("url", "")).strip())
+                except Exception as e:
+                    return self.send(400, json.dumps({"error": str(e)}), "application/json")
+                return self.send(200, json.dumps({"name": slug}), "application/json")
             if self.path != "/api/ask":
                 return self.send(404, "not found", "text/plain")
             try:

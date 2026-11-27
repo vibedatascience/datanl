@@ -86,6 +86,9 @@ class Agent:
             if value == "breakdown":
                 r["by"] = r["by"] + [pend["by"]]
                 r["cols"] = r["cols"] + [(pend["by"], True)]
+        elif value == "__count":
+            r["rows"] = True
+            r.setdefault("filled", []).append(value)
         else:
             r["amb"] = [a for a in r["amb"] if value not in a[1]]
             r["cols"] = r["cols"] + [(value, False)]
@@ -133,6 +136,8 @@ class Agent:
             seen.add(c)
             role = S.roles[c]
             others = [x for x, _ in r["cols"] if x != c and S.roles.get(x) in ("measure", "rate")]
+            if c == S.timeline and after_by and role == "measure":
+                continue  # "per year": the x of a trend, not a number to average
             if role == "measure" and after_by and others:
                 groups.append(c)  # "death rate by age": a number after "by" is a group of ranges
             elif role in ("measure", "rate"):
@@ -231,6 +236,13 @@ class Agent:
             if measures:
                 return go("distribution", metric=measures[0])
             return self.ask(r, "group", "Counts of which column?", self.pick_cols(("category",)))
+        if S.timeline and S.timeline in r["by"] and intent in (None, "counts") and S.roles.get(S.timeline) == "measure":
+            r["intents"] = ["trend"]  # "films per year": the timeline after "per" is a trend
+            return None
+        if intent == "compare" and not measures and " than " not in " %s " % r["text"].lower():
+            two = [c for c, vs in vals.items() if len([v for v, n_ in vs if not n_]) >= 2]
+            if two:  # "films vs tv": how many of each ("later than" asks about a number, so it asks which)
+                return go("counts", group=two[0])
         if intent in ("stats", "profile", "columns") and not (measures or groups or vals or r["filters"]):
             return go("stats" if intent == "columns" and r["agg"] else intent)  # "mean of columns": describe()
         if intent in ("stats", "profile", "columns"):
@@ -368,7 +380,8 @@ class Agent:
             if g is None:
                 return self.ask(r, "group", "Top what?", [(S.label(c), c) for c in S.cols("category")])
             if metric is None and not r["rows"] and r["agg"] != "count":
-                return self.ask(r, "metric", "Best by what?", [(S.label(c), c) for c in S.cols("measure", "rate")][:6])
+                return self.ask(r, "metric", "Most by what?", [("number of %s" % S.rows_word, "__count")] +
+                                [(S.label(c), c) for c in S.cols("measure", "rate")][:6])
             spec.update(recipe="top", group=g, filters=self.filters_from(r, vals))
             return spec
         if len(by) >= 2:

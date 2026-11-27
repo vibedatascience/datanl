@@ -34,8 +34,13 @@ class Schema:
         for c in self.df.columns:  # a column is always known by its own name
             self.phrases.setdefault(tuple(norm(c).split()), ("col", c))
             self.labels.setdefault(c, c.replace("_", " "))
-        if words_path and os.path.exists(words_path):
-            self._read_words(words_path)
+        self.words_auto = not (words_path and os.path.exists(words_path))
+        if not self.words_auto:
+            self.words_text = open(words_path, encoding="utf-8").read()
+        else:  # no words file: write one from the data (and, with an API key, one model call), then read it the same way
+            from . import autowords
+            self.words_text = autowords.ask_model(self, self.name, autowords.make(self, self.name))
+        self._read_words(self.words_text.splitlines())
         # every value of a small category is known by its own name too ("JFK", "Delta Airlines"), words file or not
         for c, r in self.roles.items():
             if r == "category" and self.df[c].nunique() <= 500 and c not in self.ignore:
@@ -50,6 +55,9 @@ class Schema:
         self.phrases = {k: v for k, v in self.phrases.items() if not (v[0] in ("col", "val") and v[1] in self.ignore)}
         for c, vals in self.order.items():
             self.df[c] = pd.Categorical(self.df[c], categories=vals, ordered=True)
+        if self.words_auto and not self.examples:
+            from . import autowords
+            self.examples = autowords.tries(self)
 
     def _infer(self):
         for c in self.df.columns:
@@ -77,9 +85,9 @@ class Schema:
             else:
                 self.roles[c] = "measure"
 
-    def _read_words(self, path):
+    def _read_words(self, lines):
         section = None
-        for line in open(path, encoding="utf-8"):
+        for line in lines:
             line = line.rstrip()
             if line.startswith("## "):
                 section = line[3:].strip().lower()

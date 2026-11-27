@@ -41,6 +41,8 @@ details{margin-top:4px}summary{cursor:pointer;color:#0a3069;font-size:11px}
 pre{background:#f8fafc;border:1px solid #e2e8f0;padding:6px;font:10.5px/1.4 "IBM Plex Mono",monospace;overflow:auto;margin:4px 0;white-space:pre}
 .meth td:first-child{color:#64748b;width:28%}
 .empty{color:#94a3b8;padding:14px 0}
+.add{display:flex;gap:5px;align-items:center;font-size:11px;color:#64748b}.add input[type=text]{font:inherit;font-size:11px;padding:2px 5px;border:1px solid #cbd5e1;border-radius:3px}
+#wf{margin-top:2px}#wf summary{font-size:11px}#words{max-height:340px}
 #all{margin-top:3px}#all summary{font-size:11px}
 .ug{margin:3px 0;display:flex;flex-wrap:wrap;gap:3px;align-items:center}.ug b{font-weight:500;color:#64748b;font-size:11px;min-width:110px}
 @media(max-width:900px){.turn{grid-template-columns:1fr}}
@@ -48,11 +50,14 @@ pre{background:#f8fafc;border:1px solid #e2e8f0;padding:6px;font:10.5px/1.4 "IBM
 <a class="src" href="https://claude.ai/code/session_01J5FXTNn4o4xbdLxMAQHnFc">source conversation</a>
 <main>
 <div class="top">
-  <div class="bar"><h1>DataNL</h1><select id="ds"></select><span class="about" id="about"></span></div>
+  <div class="bar"><h1>DataNL</h1><select id="ds"></select><span class="about" id="about"></span>
+    <span class="add"><label class="chip">your CSV<input type="file" id="file" accept=".csv,.tsv,.txt" hidden></label>
+    <input type="text" id="url" placeholder="or paste a CSV link" size="30"><span id="addmsg"></span></span></div>
   <form id="f"><input type="text" id="q" placeholder="Ask in plain words: death rate by hdl" autocomplete="off" autofocus><button>Ask</button></form>
   <div class="ex" id="ex"></div>
   <div class="cols" id="cols"></div>
   <details id="all"><summary>all 100 things you can ask, filled in for this dataset</summary><div id="uses"></div></details>
+  <details id="wf"><summary id="wfs">words file</summary><pre id="words"></pre></details>
 </div>
 <div id="turns"><div class="empty">Answers appear here, newest first. Every answer comes from a vetted recipe; open "code that ran" under it to see exactly what was computed. It asks when it is not sure.</div></div>
 </main>
@@ -62,19 +67,37 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const session = Math.random().toString(36).slice(2);
 let ds = null, busy = false;
 
-async function loadList() {
+async function added(res) {
+  const r = await res.json();
+  if (r.error) { $("#addmsg").textContent = " " + r.error; return; }
+  $("#addmsg").textContent = "";
+  await loadList(r.name);
+}
+$("#file").onchange = async () => {
+  const f = $("#file").files[0]; if (!f) return;
+  $("#addmsg").textContent = " reading " + f.name + "...";
+  added(await fetch("/api/upload?name=" + encodeURIComponent(f.name), {method: "POST", body: f}));
+};
+$("#url").onkeydown = async ev => {
+  if (ev.key !== "Enter") return;
+  $("#addmsg").textContent = " fetching...";
+  added(await fetch("/api/fetch", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({url: $("#url").value})}));
+};
+async function loadList(want) {
   const list = await (await fetch("/api/datasets")).json();
   $("#ds").innerHTML = list.map(d => `<option value="${esc(d.name)}">${esc(d.name.replace(/_/g, " "))}</option>`).join("");
   $("#ds").onchange = () => pick($("#ds").value);
-  pick(new URLSearchParams(location.search).get("data") || list[0].name);
+  pick(want || new URLSearchParams(location.search).get("data") || list[0].name);
 }
 async function pick(name) {
   ds = name; $("#ds").value = name;
   const i = await (await fetch("/api/dataset/" + name)).json();
-  $("#about").textContent = `${i.rows.toLocaleString()} rows, ${i.cols} columns. ${i.about}`;
+  $("#about").textContent = i.about.startsWith(i.rows.toLocaleString()) ? i.about : `${i.rows.toLocaleString()} rows, ${i.cols} columns. ${i.about}`;
   $("#ex").innerHTML = "<span style='font-size:11px;color:#94a3b8'>try:</span>" + i.examples.map(e => `<span class="chip">${esc(e)}</span>`).join("");
   $("#ex").querySelectorAll(".chip").forEach(c => c.onclick = () => ask(c.textContent));
   $("#cols").innerHTML = "<b>columns:</b> " + i.columns.map(c => esc(c[1])).join(" · ");
+  $("#words").textContent = i.words;
+  $("#wfs").textContent = i.auto ? "words file (written automatically from the data: what each column is called, units, bins, outcomes)" : "words file (written by hand)";
   const groups = {};
   i.uses.forEach(u => (groups[u[0]] = groups[u[0]] || []).push(u[1]));
   $("#uses").innerHTML = Object.entries(groups).map(([g, qs]) => `<div class="ug"><b>${esc(g)}</b> ${qs.map(q => `<span class="chip">${esc(q)}</span>`).join("")}</div>`).join("");

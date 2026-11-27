@@ -296,6 +296,8 @@ class Recipes:
     def trend(self, sp, path):
         S, m, agg, f, split = self.S, sp["metric"], sp["agg"], sp["filters"], sp.get("split")
         xcol = sp.get("x") or (S.cols("time") or [S.timeline])[0]
+        if xcol is None:
+            return self.none("Trend", "%s has no date or year column to follow over time. Ask for a breakdown instead." % S.name)
         timecol = S.roles[xcol] == "time"
         grain = sp.get("grain") or "MS"
         val = ".size()" if m is None else "[%r].%s()" % (m, agg)
@@ -314,7 +316,8 @@ class Recipes:
             {self.where(f)}
             t = d.groupby({key}, observed=True){val}.to_frame('value')
             """)
-        tick = ("[p.strftime('%b') for p in t.index]" if grain == "MS" else "list(t.index)") if timecol else "list(t.index)"
+        tick = ("[p.strftime('%b') for p in t.index]" if grain == "MS" else "list(t.index)") if timecol else \
+            "[int(v) if isinstance(v, float) and v == int(v) else v for v in t.index]"
         what = S.rows_word if m is None else "%s %s" % (self.agg_word(agg, m), S.label(m))
         per = {"MS": "month", "W": "week", "D": "day"}[grain] if timecol else S.label(xcol)
         code += blk(f"""

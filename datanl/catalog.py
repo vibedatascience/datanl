@@ -130,7 +130,7 @@ GUARDS = [("wtf", "abstain"), ("bar chart", "ask"), ("plot", "ask"), ("write me 
 def slots(S):
     """the columns and values a template is filled with, chosen from the data alone"""
     import numpy as np
-    meas = [c for c in S.cols("measure") if S.df[c].isna().mean() <= 0.2 and S.df[c].nunique() > 10]
+    meas = [c for c in S.cols("measure") if S.df[c].isna().mean() <= 0.2 and S.df[c].nunique() > 10 and c != S.timeline]
     cats = [c for c in S.cols("category") if 2 <= S.df[c].nunique() <= 30 and S.df[c].isna().mean() <= 0.2]
     rates = S.cols("rate")
     out = {}
