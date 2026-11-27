@@ -78,6 +78,8 @@ CUES = [
     ("constant", ["constant", "zero variance", "low variance", "useless", "uninformative", "single value", "one value"]),
     ("cluster", ["cluster", "clusters", "clustering", "segment", "segments", "segmentation", "kmeans", "k means", "personas",
                  "natural groups", "groups in the data", "group similar"]),
+    ("map", ["map", "maps", "on a map", "world map", "geographic", "geography", "geo", "spatial", "where are", "where on earth",
+             "plot locations", "show locations", "map it"]),
     ("outliers", ["outlier", "outliers", "anomalies", "anomaly", "anomalous", "extreme values", "extremes", "unusual", "weird values",
                   "strange values", "abnormal", "odd values"]),
     ("normality", ["normal", "normally distributed", "normality", "gaussian", "bell curve", "bell shaped", "qq", "q q", "qq plot",

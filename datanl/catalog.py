@@ -118,6 +118,9 @@ USES = [
     # groups
     ("groups", "cluster the data", "cluster"),
     ("groups", "find segments", "cluster"),
+    # places (any table with latitude and longitude)
+    ("places", "map", "map"),
+    ("places", "show the rows on a map", "map"),
 ]
 
 # not analysis, or not enough to act on: these must ask or refuse, never act
@@ -145,6 +148,7 @@ def slots(S):
     if rates:
         out["rate"] = S.label(rates[0]).split(" (")[0]
     out["_time"] = bool(S.cols("time") or S.timeline)
+    out["_coord"] = len(S.cols("coord")) >= 2
     return out
 
 
@@ -160,5 +164,7 @@ def questions(S):
         if "over time" in tpl or "trend" in tpl or "line chart" in tpl:
             if not sl["_time"]:
                 continue
+        if group == "places" and not sl["_coord"]:
+            continue
         out.append((group, tpl.format(**sl), exp))
     return out

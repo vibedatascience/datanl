@@ -1,5 +1,7 @@
 """One chart per answer, in one house style: white, large, small text, 2-4 colours each with a reason,
 legends outside the plot, the last point of a line labelled, title and subtitle never overlapping."""
+import os
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -403,4 +405,32 @@ def clusters(xy, labels, names, path, title, subtitle):
     ax.set_xlabel("component 1 (the direction with the most variation)")
     ax.set_ylabel("component 2")
     grid(ax, "y")
+    return save(fig, path)
+
+
+def world(lon, lat, path, title, subtitle):
+    import json as _json
+    from matplotlib.collections import PolyCollection
+    land = _json.load(open(os.path.join(os.path.dirname(__file__), "land.geojson")))
+    polys = []
+    for f in land["features"]:
+        g = f["geometry"]
+        for poly in ([g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]):
+            polys.append(np.asarray(poly[0]))
+    fig, ax = new(title, subtitle, w=12, h=5.9, right=0.9)
+    fig.subplots_adjust(left=0.01, bottom=0.02)
+    ax.add_collection(PolyCollection(polys, facecolor="#eef2f6", edgecolor="#cbd5e1", linewidth=0.4))
+    hb = ax.hexbin(lon, lat, gridsize=(90, 30), extent=(-180, 180, -60, 85), bins="log", mincnt=1,
+                   cmap=LinearSegmentedColormap.from_list("m", ["#f7a3b0", RED, "#8a0015"]), linewidths=0, alpha=0.9)
+    ax.set_xlim(-180, 180)
+    ax.set_ylim(-60, 85)
+    ax.set_aspect("equal")
+    for s_ in ax.spines.values():
+        s_.set_visible(False)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    cax = fig.add_axes([0.915, 0.2, 0.012, 0.5])
+    cb = fig.colorbar(hb, cax=cax)
+    cb.set_label("rows (log)", fontsize=8)
+    cb.outline.set_visible(False)
     return save(fig, path)

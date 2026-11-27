@@ -55,14 +55,21 @@ class Schema:
         for c in self.df.columns:
             s = self.df[c]
             if s.dtype == object or str(s.dtype).startswith("str"):
-                if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", str(s.dropna().iloc[0])):
+                ex = s.dropna().astype(str)
+                if len(ex) and re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", ex.iloc[0]):
                     self.df[c] = pd.to_datetime(s)
                     self.roles[c] = "time"
+                elif s.nunique() <= 500:
+                    self.roles[c] = "category"
+                elif ex.head(500).str.fullmatch(r"[A-Za-z]{0,3}[-_]?\d+|[0-9a-fA-F-]{16,}").mean() > 0.95:
+                    self.roles[c] = "id"  # codes: Q23572, A-1001, uuids
                 else:
-                    self.roles[c] = "category" if s.nunique() <= 500 else "id"
+                    self.roles[c] = "text"  # titles, names, URLs: counted and listed, never grouped
             elif pd.api.types.is_integer_dtype(s) and ((s.nunique() == len(s) and len(s) >= 50 and s.max() - s.min() < 3 * len(s)) or
                                                        re.search(r"(^|_)(id|no|num|code|cip\d*|zip|fips|seqn|key)$", c.lower())):
                 self.roles[c] = "id"  # a row number, code or participant id: never averaged
+            elif re.fullmatch(r"(lat|latitude|lon|lng|long|longitude)", c.lower()) and s.abs().max() <= 180:
+                self.roles[c] = "coord"  # a map, not a number to average
             elif set(s.dropna().unique()) <= {0, 1}:
                 self.roles[c] = "rate"
             elif pd.api.types.is_integer_dtype(s.dropna()) or (s.dropna() % 1 == 0).all() and s.nunique() <= 31:
@@ -141,7 +148,7 @@ class Schema:
         stop = {"of", "the", "and", "in", "on", "a", "to", "for", "per", "by", "n", "no", "id", "is", "at", "x", "y", "pct", "num"}
         hits = {}
         for c in self.df.columns:
-            if self.roles.get(c) in ("id", "ignore"):
+            if self.roles.get(c) in ("ignore",):
                 continue
             toks = norm(c).split()
             for i in range(len(toks)):

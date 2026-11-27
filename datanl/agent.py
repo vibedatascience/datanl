@@ -20,10 +20,10 @@ class AllRecipes(EDA, Recipes):
 
 YES = {"yes", "y", "yeah", "yep", "sure", "ok", "okay", "go", "go ahead", "do it", "please", "fine", "yes please"}
 NO = {"no", "n", "nope", "cancel", "stop", "dont", "don t", "never mind"}
-PRIORITY = ["causal", "cluster", "model", "missing", "duplicates", "shape", "memory", "constant", "head", "tail",
+PRIORITY = ["causal", "map", "cluster", "model", "missing", "duplicates", "shape", "memory", "constant", "head", "tail",
             "sample", "outliers", "normality", "quantiles", "uniques", "crosstab", "box", "corr", "relationship", "distribution",
             "compare", "trend", "top", "rows", "counts", "stats", "columns", "profile"]
-DATASET = {"cluster", "missing", "duplicates", "shape", "columns", "memory", "constant", "head", "tail", "sample", "outliers",
+DATASET = {"map", "cluster", "missing", "duplicates", "shape", "columns", "memory", "constant", "head", "tail", "sample", "outliers",
            "uniques", "corr", "stats", "profile"}
 
 
@@ -187,7 +187,7 @@ class Agent:
         f = self.filters_from(r, vals)
         n = r["n"]
         go = lambda recipe, **kw: dict(spec, recipe=recipe, filters=f, **kw)
-        if intent in ("duplicates", "shape", "memory", "constant", "cluster"):
+        if intent in ("duplicates", "shape", "memory", "constant", "cluster", "map"):
             return go(intent)
         if intent == "missing":
             return go("missing", cols=cols or None)
@@ -456,14 +456,14 @@ class Agent:
         out = getattr(self.R, spec["recipe"])(spec, path)
         out["method"] = list(out.get("method", [])) + [("caution", c) for c in self.S.caution]
         self.last = spec
-        out.update(outcome="act", spec=spec, say=out["answer"], read=self.words(spec), typos=r.get("typos", []))
+        out.update(outcome="abstain" if out.get("nothing") else "act", spec=spec, say=out["answer"], read=self.words(spec), typos=r.get("typos", []))
         return out
 
     def words(self, spec):
         """the spec in one line: what was understood, in the data's own names"""
         S = self.S
         m = spec.get("metric")
-        if spec["recipe"] in ("profile", "columns", "shape", "duplicates", "memory", "constant", "corr", "cluster", "stats",
+        if spec["recipe"] in ("map", "profile", "columns", "shape", "duplicates", "memory", "constant", "corr", "cluster", "stats",
                               "head", "tail", "sample", "missing", "uniques", "outliers", "counts", "quantiles", "normality",
                               "box", "rows", "crosstab", "correlates"):
             what = spec["recipe"] + "".join(" " + str(spec[k]) for k in ("metric", "group", "group2") if spec.get(k)) + \

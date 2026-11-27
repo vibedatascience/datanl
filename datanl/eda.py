@@ -6,6 +6,8 @@ Column:   counts (value counts, bar, pie), quantiles, normality (skew, Q-Q), box
           correlates (everything ranked against one column)
 Pairs:    crosstab (two labels: counts, row shares, chi-square, Cramer's V)
 Each is a code template, run and shown like the other recipes."""
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -24,6 +26,9 @@ class EDA:
     def cat_cols(self, max_levels=50):
         S = self.S
         return [c for c in S.df.columns if S.roles.get(c) in ("category", "ordinal") and 1 < S.df[c].nunique() <= max_levels]
+
+    def none(self, title, say):
+        return {"title": title, "answer": say, "chart": None, "code": "", "table": None, "method": [], "nothing": True}
 
     def shown_cols(self):
         return [c for c in self.S.df.columns if self.S.roles.get(c) != "ignore"]
@@ -54,8 +59,15 @@ class EDA:
             if s.nunique() <= 1: alerts.append((c, 'constant'))
             if S.roles[c] == 'category' and s.nunique() > 50: alerts.append((c, 'high cardinality (%d values)' % s.nunique()))
             if S.roles[c] == 'measure' and abs(s.skew()) > 2: alerts.append((c, 'skewed (skew %.1f)' % s.skew()))
+            if S.roles[c] == 'text' and s.notna().any(): alerts.append((c, 'free text (%d distinct): listed, not grouped' % s.nunique()))
             if S.roles[c] == 'measure' and (s == 0).mean() > 0.3: alerts.append((c, '%.0f%% zeros' % (100 * (s == 0).mean())))
         for a, b, v in pairs: alerts.append((a, 'highly correlated with %s (r = %.2f)' % (b, v)))
+        for c in cols:
+            if S.roles[c] == 'id' and d[c].duplicated().any():
+                vc = d[c].value_counts()
+                alerts.append((c, 'id repeats: %d values, %.1f rows each on average, up to %d (%s)' % (len(vc), len(d) / len(vc), vc.iloc[0], vc.index[0])))
+        coords = [c for c in cols if S.roles[c] == 'coord']
+        if len(coords) == 2: alerts.append((coords[0], 'coordinates with %s: ask for a map' % coords[1]))
         filled = [100 - v for v in prof['missing %']]
         path = chart.bars([S.label(c)[:30] for c in cols], filled, path, unit='%',
                           title='{S.name}: what each column holds',
@@ -124,17 +136,25 @@ class EDA:
 
     def duplicates(self, sp, path):
         S = self.S
+        ids = [c for c in self.shown_cols() if S.roles.get(c) == "id"]
         code = blk(f"""
-        cols = {[c for c in self.shown_cols() if S.roles.get(c) != 'id']!r}
-        dup = df[cols].duplicated(keep=False)
+        cols = {self.shown_cols()!r}
         n_dup = int(df[cols].duplicated().sum())
-        table = df.loc[dup, cols].sort_values(cols[:3]).head(20)
+        table = df.loc[df[cols].duplicated(keep=False), cols].head(20)
+        keys = {{c: int(df[c].duplicated().sum()) for c in {ids!r}}}
+        rest = [c for c in cols if c not in {ids!r}]
+        n_same_but_id = int(df[rest].duplicated().sum()) - n_dup if rest and {ids!r} else 0
         """)
         ns, code = run(code, S, path)
         n = ns["n_dup"]
-        return {"title": "Duplicate rows", "chart": None, "code": code, "table": ns["table"] if n else None,
-                "answer": ("%s rows (%.2f%%) repeat an earlier row exactly (ids left out)." % (f"{n:,}", 100 * n / len(S.df))) if n
-                else "No duplicate rows (ids left out).", "method": [("duplicate", "every column the same as an earlier row, ignoring id columns")]}
+        ans = ("%s rows (%.2f%%) repeat an earlier row in every column." % (f"{n:,}", 100 * n / len(S.df))) if n else "No row repeats another in every column."
+        keys = {k: v for k, v in ns["keys"].items() if v}
+        if keys:
+            ans += " Repeated ids: %s." % "; ".join("%s has %s repeats (it is a key with several rows each, or a join table)" % (k, f"{v:,}") for k, v in keys.items())
+        if ns["n_same_but_id"] > 0:
+            ans += " %s more rows match another in everything except the id." % f"{ns['n_same_but_id']:,}"
+        return {"title": "Duplicate rows", "chart": None, "code": code, "table": ns["table"] if n else None, "answer": ans,
+                "method": [("duplicate", "every column the same as an earlier row"), ("ids", "repeated values in id columns, counted apart")]}
 
     def _rows(self, how, sp, path):
         S = self.S
@@ -162,7 +182,10 @@ class EDA:
 
     def stats(self, sp, path):
         S = self.S
-        cols = sp.get("cols") or self.num_cols()
+        cols = [c for c in (sp.get("cols") or self.num_cols()) if pd.api.types.is_numeric_dtype(S.df[c])]
+        if not cols:
+            return self.none("Summary statistics", "%s has no number columns to describe (%s). Try \u201cunique values per column\u201d or \u201ccounts\u201d."
+                             % (S.name, ", ".join("%s: %s" % (c, S.roles[c]) for c in self.shown_cols())))
         code = blk(f"""
         cols = {cols!r}
         d = df[cols]
@@ -180,13 +203,15 @@ class EDA:
         t = ns["table"]
         sk = t.reindex(t["skew"].abs().sort_values(ascending=False).index).iloc[0]
         return {"title": "Summary statistics", "chart": ns["path"], "code": code, "table": t,
-                "answer": "%d number columns. Most skewed: %s (skew %.1f, median %s vs mean %s)." % (
-                    len(t), sk["column"], sk["skew"], chart.fmt(sk["50%"]), chart.fmt(sk["mean"])),
+                "answer": "%d number column%s. Most skewed: %s (skew %.1f, median %s vs mean %s)." % (
+                    len(t), "" if len(t) == 1 else "s", sk["column"], sk["skew"], chart.fmt(sk["50%"]), chart.fmt(sk["mean"])),
                 "method": [("chart", "each column standardized so they share one axis; whiskers 1st-99th percentile")]}
 
     def corr(self, sp, path):
         S = self.S
         cols = [c for c in self.num_cols() if S.df[c].nunique() > 2 or S.roles[c] == "rate"][:25]
+        if len(cols) < 2:
+            return self.none("Correlation matrix", "%s has %s number column%s: no pairs to correlate." % (S.name, len(cols) or "no", "" if len(cols) == 1 else "s"))
         code = blk(f"""
         cols = {cols!r}
         r = df[cols].corr()
@@ -253,6 +278,8 @@ class EDA:
             return {"title": "Outliers in %s" % S.label(m), "answer": ans, "chart": ns["path"], "code": code, "table": ns["table"],
                     "method": [("rule", "Tukey fences: below Q1 - 1.5 IQR or above Q3 + 1.5 IQR; also |z| > 3")]}
         cols = [c for c in self.num_cols() if S.roles[c] == "measure"]
+        if not cols:
+            return self.none("Outliers", "%s has no number columns, so no outliers to find." % S.name)
         code = blk(f"""
         rows = []
         for c in {cols!r}:
@@ -315,6 +342,8 @@ class EDA:
     def cluster(self, sp, path):
         S = self.S
         cols = [c for c in self.num_cols(0.2) if S.roles[c] == "measure" and S.df[c].nunique() > 2][:12]
+        if len(cols) < 2:
+            return self.none("Clusters", "Clustering needs at least 2 number columns with few gaps; %s has %d." % (S.name, len(cols)))
         code = blk(f"""
         from sklearn.cluster import KMeans
         from sklearn.decomposition import PCA
@@ -324,8 +353,10 @@ class EDA:
         p = p.sample(min(len(p), 20000), random_state=0)
         Z = (p - p.mean()) / p.std()
         fit_on = Z.sample(min(len(Z), 5000), random_state=1)  # k is chosen on a sample: quick on a small server
-        scores = {{k: silhouette_score(fit_on, KMeans(k, n_init=3, random_state=0).fit_predict(fit_on), sample_size=2000, random_state=0)
-                  for k in range(2, 7)}}  # silhouette on 2,000 rows: its distance matrix stays small on a 512 MB server
+        def score(k):
+            lab_ = KMeans(k, n_init=3, random_state=0).fit_predict(fit_on)
+            return silhouette_score(fit_on, lab_, sample_size=2000, random_state=0) if len(set(lab_)) > 1 else -1
+        scores = {{k: score(k) for k in range(2, 7)}}  # silhouette on 2,000 rows: its distance matrix stays small on a 512 MB server
         k = max(scores, key=scores.get)
         km = KMeans(k, n_init=4, random_state=0).fit(Z)
         lab = km.labels_
@@ -495,6 +526,34 @@ class EDA:
         return {"title": "%s by %s" % (S.label(a), S.label(b)), "answer": ans, "chart": ns["path"], "code": code,
                 "table": t.reset_index(), "table2": sh.reset_index(),
                 "method": [("test", "chi-square test of independence; Cramer's V for strength (0 none, 1 complete)")]}
+
+
+    def map(self, sp, path):
+        S = self.S
+        coords = [c for c in S.df.columns if S.roles.get(c) == "coord"]
+        lat = next((c for c in coords if c.lower().startswith("lat")), None)
+        lon = next((c for c in coords if c != lat), None)
+        if not (lat and lon):
+            return self.none("Map", "%s has no latitude and longitude columns to map." % S.name)
+        f = sp.get("filters") or []
+        place = next((c for c in S.df.columns if S.roles.get(c) == "category" and re.search(r"country|state|region|city", c.lower())), None)
+        code = blk(f"""
+        {self.where(f)}
+        p = d[[{lat!r}, {lon!r}]].dropna()
+        path = chart.world(p[{lon!r}].values, p[{lat!r}].values, path,
+                           title={("Where the %s are: %s" % (S.rows_word, self.scope(f)))!r},
+                           subtitle='Each hexagon counts the rows inside it (log scale); grey: land.')
+        top = d[{place!r}].value_counts().head(10) if {place!r} else None
+        """)
+        ns, code = run(code, S, path)
+        p = ns["p"]
+        ans = "%s of %s rows have coordinates, from latitude %.0f to %.0f and longitude %.0f to %.0f." % (
+            f"{len(p):,}", f"{len(ns['d']):,}", p[lat].min(), p[lat].max(), p[lon].min(), p[lon].max())
+        top = ns["top"]
+        if top is not None and len(top):
+            ans += " Most rows: %s." % ", ".join("%s (%s)" % (k, f"{v:,}") for k, v in top.head(5).items())
+        return {"title": "Map", "answer": ans, "chart": ns["path"], "code": code,
+                "table": top.rename(S.rows_word).reset_index() if top is not None else None, "method": [("map", "equirectangular; land from Natural Earth 1:110m")]}
 
 
 def pv_(p):
