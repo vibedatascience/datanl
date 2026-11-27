@@ -323,10 +323,10 @@ class EDA:
         p = df[cols].dropna()
         p = p.sample(min(len(p), 20000), random_state=0)
         Z = (p - p.mean()) / p.std()
-        test = Z.sample(min(len(Z), 3000), random_state=1)
-        scores = {{k: silhouette_score(test, KMeans(k, n_init=4, random_state=0).fit(Z).predict(test)) for k in range(2, 7)}}
+        fit_on = Z.sample(min(len(Z), 5000), random_state=1)  # k is chosen on a sample: quick on a small server
+        scores = {{k: silhouette_score(fit_on, KMeans(k, n_init=3, random_state=0).fit_predict(fit_on)) for k in range(2, 7)}}
         k = max(scores, key=scores.get)
-        km = KMeans(k, n_init=8, random_state=0).fit(Z)
+        km = KMeans(k, n_init=4, random_state=0).fit(Z)
         lab = km.labels_
         xy = PCA(2, random_state=0).fit_transform(Z)
         prof = p.groupby(lab).mean().round(2)

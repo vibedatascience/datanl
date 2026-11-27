@@ -12,7 +12,7 @@ from scipy import stats
 
 from . import chart
 
-MIN_N = 30
+MIN_N_MAX = 30
 MAX_GROUPS = 20
 
 
@@ -72,6 +72,10 @@ class Recipes:
     def __init__(self, S):
         self.S = S
         self.bins = {}  # virtual group column -> (number column, cut points), set for each spec
+
+    def min_n(self):
+        """the smallest group a recipe reports: 30 rows on a big table, 1% of rows on a small one, never under 5"""
+        return int(min(MIN_N_MAX, max(5, round(0.01 * len(self.S.df)))))
 
     def where(self, filters):
         code = where(filters)
@@ -221,8 +225,8 @@ class Recipes:
         {self.where(f)}
         t = d.groupby({g!r}, observed=True)[{m!r}].agg(['{agg}', 'count', 'std'])
         t.columns = ['value', 'n', 'sd']
-        small = t[t['n'] < {MIN_N}]
-        t = t[t['n'] >= {MIN_N}]
+        small = t[t['n'] < {self.min_n()}]
+        t = t[t['n'] >= {self.min_n()}]
         t['lo'] = t['value'] - 1.96 * t['sd'] / np.sqrt(t['n'])
         t['hi'] = t['value'] + 1.96 * t['sd'] / np.sqrt(t['n'])
         t = t if {ordinal} else t.sort_values('value', ascending=False).head({MAX_GROUPS})
@@ -240,7 +244,7 @@ class Recipes:
             self.vname(g, hi_i), self.val(m, t.loc[hi_i, "value"]), f"{int(t.loc[hi_i, 'n']):,}", self.vname(g, lo_i), self.val(m, t.loc[lo_i, "value"]),
             self.scope(f), self.val(m, ns["overall"]))
         if len(ns["small"]):
-            ans += " Left out for having under %d %s: %s." % (MIN_N, S.rows_word, ", ".join(self.vname(g, i) for i in ns["small"].index))
+            ans += " Left out for having under %d %s: %s." % (self.min_n(), S.rows_word, ", ".join(self.vname(g, i) for i in ns["small"].index))
         tab = t.reset_index()
         for c in ("value", "lo", "hi", "sd"):
             tab[c] = (tab[c] * k).round(2)
@@ -248,7 +252,7 @@ class Recipes:
         return {"title": "%s %s by %s" % (self.agg_word(agg, m).capitalize(), S.label(m), S.label(g)), "answer": ans,
                 "chart": ns["path"], "code": code, "table": tab,
                 "method": [("statistic", self.agg_word(agg, m)), ("interval", "mean +/- 1.96 SE" if agg == "mean" else "none"),
-                           ("groups shown", len(t)), ("smallest group kept", "%d rows" % MIN_N), ("filters", self.scope(f))]}
+                           ("groups shown", len(t)), ("smallest group kept", "%d rows" % self.min_n()), ("filters", self.scope(f))]}
 
     def top(self, sp, path):
         S, m, agg, g, f, n, order = self.S, sp["metric"], sp["agg"], sp["group"], sp["filters"], sp.get("n") or 10, sp.get("order", "desc")
@@ -274,10 +278,10 @@ class Recipes:
         {self.where(f)}
         t = d.groupby({g!r}, observed=True)[{m!r}].agg(['{agg}', 'count'])
         t.columns = ['value', 'n']
-        t = t[t['n'] >= {MIN_N}].sort_values('value', ascending={asc}).head({n})
+        t = t[t['n'] >= {self.min_n()}].sort_values('value', ascending={asc}).head({n})
         path = chart.lollipop([str(i) for i in t.index], t['value'].values * {k}, path, unit={S.unit(m)!r}, n=t['n'].values,
                               title={("%s %d %s by %s %s" % ("Bottom" if asc else "Top", n, S.label(g) + "s", self.agg_word(agg, m), S.label(m)))!r},
-                              subtitle={("%s with at least %d %s; n in brackets" % (self.scope(f).capitalize(), MIN_N, S.rows_word))!r})
+                              subtitle={("%s with at least %d %s; n in brackets" % (self.scope(f).capitalize(), self.min_n(), S.rows_word))!r})
         """)
         ns, code = run(code, S, path)
         t = ns["t"]
@@ -287,7 +291,7 @@ class Recipes:
         tab["value"] = (tab["value"] * k).round(2)
         return {"title": "Top %s by %s" % (S.label(g) + "s", S.label(m)), "answer": ans, "chart": ns["path"], "code": code,
                 "table": tab.rename(columns={"value": self.agg_word(agg, m)}),
-                "method": [("ranked by", "%s %s" % (self.agg_word(agg, m), S.label(m))), ("smallest group kept", MIN_N)]}
+                "method": [("ranked by", "%s %s" % (self.agg_word(agg, m), S.label(m))), ("smallest group kept", self.min_n())]}
 
     def trend(self, sp, path):
         S, m, agg, f, split = self.S, sp["metric"], sp["agg"], sp["filters"], sp.get("split")
@@ -363,7 +367,7 @@ class Recipes:
             """)
         code += blk(f"""
         groups = [(str(k), v[{m!r}].dropna().values) for k, v in d.groupby(gcol, observed=True)]
-        groups = [x for x in groups if len(x[1]) >= {MIN_N}]
+        groups = [x for x in groups if len(x[1]) >= {self.min_n()}]
         groups.sort(key=lambda x: (x[0] == 'all others', -np.mean(x[1])))
         """)
         if rate:
@@ -502,13 +506,13 @@ class Recipes:
         g = d.groupby([{rows!r}, {cols!r}], observed=True)
         t = g{val}.unstack({cols!r}) * {k}
         n = g.size().unstack({cols!r})
-        t = t.where(n >= {MIN_N}).dropna(how='all').dropna(axis=1, how='all')
+        t = t.where(n >= {self.min_n()}).dropna(how='all').dropna(axis=1, how='all')
         shown = t.copy()
         shown.index = [short({rows!r}, v) for v in t.index]
         shown.columns = [short({cols!r}, v) for v in t.columns]
         path = chart.heat(shown, path, unit={'' if m is None else S.unit(m)!r}, xlabel={S.label(cols)!r}, ylabel={S.label(rows)!r},
                           title={("%s by %s and %s: %s" % (what.capitalize(), S.label(rows), S.label(cols), self.scope(f)))!r},
-                          subtitle='Each cell is one combination; blank cells have under {MIN_N} rows.')
+                          subtitle='Each cell is one combination; blank cells have under {self.min_n()} rows.')
         """)
         ns, code = run(code, S, path, short=self.short)
         t = ns["t"]
@@ -520,7 +524,7 @@ class Recipes:
             chart.fmt(st.min(), u))
         return {"title": "%s by %s and %s" % (what.capitalize(), S.label(rows), S.label(cols)), "answer": ans,
                 "chart": ns["path"], "code": code, "table": t.round(1).reset_index(),
-                "method": [("cells", int(t.notna().sum().sum())), ("smallest cell kept", MIN_N), ("filters", self.scope(f))]}
+                "method": [("cells", int(t.notna().sum().sum())), ("smallest cell kept", self.min_n()), ("filters", self.scope(f))]}
 
     def model(self, sp, path):
         S, y, X, f = self.S, sp["metric"], sp["X"], sp["filters"]
