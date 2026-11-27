@@ -114,7 +114,8 @@ class Recipes:
     def agg_word(self, agg, c):
         if self.S.roles.get(c) == "rate":
             return "share"
-        return {"mean": "average", "median": "median", "sum": "total", "max": "maximum", "min": "minimum"}.get(agg, agg)
+        return {"mean": "average", "median": "median", "sum": "total", "max": "maximum", "min": "minimum", "std": "standard deviation",
+                "var": "variance"}.get(agg, agg)
 
     def val(self, c, v):
         """a value in its unit; a rate's mean is shown as a percent"""

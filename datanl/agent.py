@@ -10,19 +10,28 @@ delay" change the last answer instead of starting over."""
 import copy
 import os
 
+from .eda import EDA
 from .parse import Parser, tokenize
 from .recipes import Recipes, where, run
 
+
+class AllRecipes(EDA, Recipes):
+    pass
+
 YES = {"yes", "y", "yeah", "yep", "sure", "ok", "okay", "go", "go ahead", "do it", "please", "fine", "yes please"}
 NO = {"no", "n", "nope", "cancel", "stop", "dont", "don t", "never mind"}
-PRIORITY = ["causal", "describe", "model", "relationship", "distribution", "compare", "trend", "top"]
+PRIORITY = ["causal", "cluster", "model", "missing", "duplicates", "shape", "memory", "constant", "head", "tail",
+            "sample", "outliers", "normality", "quantiles", "uniques", "crosstab", "box", "corr", "relationship", "distribution",
+            "compare", "trend", "top", "rows", "counts", "stats", "columns", "profile"]
+DATASET = {"cluster", "missing", "duplicates", "shape", "columns", "memory", "constant", "head", "tail", "sample", "outliers",
+           "uniques", "corr", "stats", "profile"}
 
 
 class Agent:
     def __init__(self, schema, outdir="out"):
         self.S = schema
         self.p = Parser(schema)
-        self.R = Recipes(schema)
+        self.R = AllRecipes(schema)
         self.pending = None
         self.last = None
         self.outdir = outdir
@@ -53,7 +62,7 @@ class Agent:
             return None
         # a pick: a chip, a column the parser read, or words that are part of one option's label.
         # A full new question ("death rate by age") is not an answer: it is read as itself.
-        if len(tokenize(text)) > 3:
+        if len(tokenize(text)) > 3 or pend["slot"] == "free":
             return None
         for label, value in pend["options"]:
             if said == " ".join(tokenize(label)):
@@ -95,16 +104,18 @@ class Agent:
             return {"outcome": "abstain", "say": "I only analyse %s; I can't %s anything." % (S.name, r["do"][0])}
         if r["future"]:
             return {"outcome": "abstain", "say": "%s is past data; I can show what happened, not forecast what will." % S.name}
-        known = r["cols"] or r["vals"] or r["amb"] or r["rows"] or r["intents"] or r["filters"]
+        known = r["cols"] or r["vals"] or r["amb"] or r["rows"] or r["intents"] or r["filters"] or r["chart"]
         if not known:
-            return {"outcome": "abstain", "say": "I can only answer questions about %s: %s. Try: average %s by %s." % (
-                S.name, (S.about.split(".")[0][0].lower() if not S.about[1:2].isupper() else S.about[0]) + S.about.split(".")[0][1:], S.label(S.cols("measure")[0]), S.label(S.cols("category")[1])),
-                "unknown": r["unknown"]}
+            self.pending = {"kind": "pick", "r": r, "slot": "free", "options": []}
+            return {"outcome": "abstain", "unknown": r["unknown"], "chips": self.starters(),
+                    "say": "I didn't find a column or a kind of analysis in that. Tap one of these, or name a column of %s." % S.name}
         measures, groups, _ = self.parts(r)
         starts = r["follow_start"]
         complete = measures and (groups or r["intents"] or r["agg"])
-        follow = self.last is not None and "describe" not in r["intents"] and (
-            starts or (not complete and not r["intents"] and not r["agg"] and not r["rows"]))
+        only_by = r["cols"] and all(after for _, after in r["cols"])  # "by sex", "and by race"
+        only_filter = not r["cols"] and (r["vals"] or r["filters"])  # "only for women", "at JFK"
+        follow = self.last is not None and not (set(r["intents"]) & DATASET) and not r["chart"] and (
+            starts or (not r["intents"] and not r["agg"] and not r["rows"] and (only_by or only_filter)))
         if r["amb"]:
             phrase, cols = r["amb"][0]
             return self.ask(r, "metric", "Which %s?" % phrase, [(S.label(c), c) for c in cols])
@@ -121,7 +132,8 @@ class Agent:
                 continue
             seen.add(c)
             role = S.roles[c]
-            if role == "measure" and after_by and c not in [m for m in measures]:
+            others = [x for x, _ in r["cols"] if x != c and S.roles.get(x) in ("measure", "rate")]
+            if role == "measure" and after_by and others:
                 groups.append(c)  # "death rate by age": a number after "by" is a group of ranges
             elif role in ("measure", "rate"):
                 measures.append(c)
@@ -147,10 +159,131 @@ class Agent:
                 f.append((c, "in", pos))
         return f + list(r["filters"])
 
+    def starters(self):
+        S = self.S
+        m = (S.cols("measure") or S.cols("rate") or [None])[0]
+        c = ([c for c in S.cols("category") if 1 < S.df[c].nunique() <= 20] or [None])[0]
+        out = ["eda", "missing values", "summary statistics", "correlation matrix"]
+        if m:
+            out.append("distribution of %s" % S.label(m))
+        if m and c:
+            out.append("%s by %s" % (S.label(m), S.label(c)))
+        return out
+
+    def pick_cols(self, kinds, k=10):
+        S = self.S
+        cols = S.cols(*kinds)
+        if "category" in kinds:
+            cols = [c for c in cols if S.roles[c] != "category" or 1 < S.df[c].nunique() <= 60]
+        return [(S.label(c), c) for c in cols][:k]
+
+    def generic(self, r, measures, groups, vals, spec):
+        """The questions any table answers (Kaggle EDA, ydata-profiling): no words file needed. → spec, an outcome, or None"""
+        S = self.S
+        I = [i for i in PRIORITY if i in r["intents"]]
+        intent = I[0] if I else None
+        free = [g for g in groups if g not in vals]
+        cols = [c for c, _ in r["cols"]]
+        f = self.filters_from(r, vals)
+        n = r["n"]
+        go = lambda recipe, **kw: dict(spec, recipe=recipe, filters=f, **kw)
+        if intent in ("duplicates", "shape", "memory", "constant", "cluster"):
+            return go(intent)
+        if intent == "missing":
+            return go("missing", cols=cols or None)
+        if intent in ("head", "tail", "sample"):
+            return go(intent, n=n)
+        if intent == "outliers":
+            return go("outliers", metric=measures[0] if measures else None)
+        if intent in ("normality", "quantiles"):
+            if not measures:
+                return self.ask(r, "metric", "Which number column?", self.pick_cols(("measure",)))
+            return go(intent, metric=measures[0])
+        if intent == "uniques":
+            return go("uniques", cols=cols or None)
+        if intent == "crosstab" or (intent == "corr" and len(free) >= 2 and not measures):
+            if len(free) < 2:
+                return self.ask(r, "group", "%s against which label column?" % (S.label(free[0]).capitalize() if free else "Which two columns? First"),
+                                [(l, c) for l, c in self.pick_cols(("category",)) if c not in free])
+            return go("crosstab", group=free[0], group2=free[1])
+        if intent == "box":
+            if not measures:
+                return self.ask(r, "metric", "Box plot of which number?", self.pick_cols(("measure",)))
+            return go("box", metric=measures[0], group=free[0] if free else None)
+        if intent == "corr":
+            if len(measures) >= 2:
+                r["intents"] = ["relationship"]
+                return None
+            if measures and free:
+                r["intents"] = ["compare"]
+                return None
+            if measures:
+                return go("correlates", metric=measures[0])
+            if not free:
+                return go("corr")
+        if intent == "rows" or (intent == "top" and not free and measures):
+            return go("rows", metric=measures[0] if measures else None, n=n)
+        if intent == "counts" and not (measures and S.roles[measures[0]] == "rate"):
+            if len(free) >= 2:
+                return go("crosstab", group=free[0], group2=free[1])
+            if free:
+                return go("counts", group=free[0])
+            if measures:
+                return go("distribution", metric=measures[0])
+            return self.ask(r, "group", "Counts of which column?", self.pick_cols(("category",)))
+        if intent in ("stats", "profile", "columns") and not (measures or groups or vals or r["filters"]):
+            return go("stats" if intent == "columns" and r["agg"] else intent)  # "mean of columns": describe()
+        if intent in ("stats", "profile", "columns"):
+            intent = None  # "describe age", "summary of price": the column's own summary below
+        if intent == "compare" and not measures and len(free) >= 2:
+            return go("crosstab", group=free[0], group2=free[1])  # "sex vs race": two labels
+        if intent == "distribution" and not measures and free:
+            return go("counts", group=free[0])
+        if r["chart"] and not (set(r["intents"]) - {"stats", "profile", "counts"}):
+            kind = r["chart"]
+            if kind == "line":
+                r["intents"] = ["trend"]
+                return None
+            if not (measures or free):
+                opts = self.pick_cols(("category",) if kind == "bar" else ("measure",) if kind == "hist" else ("measure", "category"))
+                return self.ask(r, "metric" if kind == "hist" else "group", "%s of which column?" % {"bar": "Bar chart", "hist": "Histogram"}.get(kind, "Chart"), opts)
+            if len(measures) >= 2 and kind in ("plot",):
+                r["intents"] = ["relationship"]
+                return None
+            if measures and free:
+                return None  # a number by a label: the breakdown below
+            if free:
+                return go("counts", group=free[0]) if len(free) == 1 else go("crosstab", group=free[0], group2=free[1])
+            if kind == "bar":
+                return self.ask(r, "group", "Bar chart of %s by which label column?" % S.label(measures[0]), self.pick_cols(("category",)))
+            return go("distribution", metric=measures[0])
+        if intent is None and not r["agg"] and not r["filters"] and not vals:
+            # a column on its own: its summary, chosen by type
+            if len(measures) >= 2 and not free:
+                r["intents"] = ["relationship"]
+                return None
+            if len(free) >= 2 and not measures:
+                return go("crosstab", group=free[0], group2=free[1])
+            if len(measures) == 1 and not free:
+                return go("summary" if S.roles[measures[0]] == "rate" else "distribution", metric=measures[0])
+            if len(free) == 1 and not measures and not r["rows"]:
+                return go("counts", group=free[0])
+            times = [c for c in cols if S.roles.get(c) == "time"]
+            if times and not measures and not free:
+                r["intents"] = ["trend"]
+                return None
+        return None
+
     def build(self, r):
         S = self.S
         measures, groups, vals = self.parts(r)
-        intent = next((i for i in PRIORITY if i in r["intents"]), None)
+        pre = {"recipe": None, "metric": None, "agg": r["agg"] if r["agg"] not in (None, "count") else "mean", "group": None,
+               "group2": None, "subset": None, "x": None, "X": None, "filters": [], "grain": r["grain"], "split": None,
+               "n": r["n"], "order": r["order"]}
+        g = self.generic(r, measures, groups, vals, pre)
+        if g is not None:
+            return g
+        intent = next((i for i in PRIORITY if i in r["intents"] and i not in ("stats", "profile", "counts", "corr")), None)
         two = [c for c, vs in vals.items() if len([v for v, n in vs if not n]) >= 2]
         if intent is None and two and measures:
             intent = "compare"  # "are delta flights later than american": two values of one column are compared
@@ -169,9 +302,7 @@ class Agent:
             intent, agg = "top", "mean"  # "which airline has the longest delays": a ranking of averages
         spec = {"recipe": None, "metric": metric, "agg": agg, "group": None, "group2": None, "subset": None, "x": None,
                 "X": None, "filters": [], "grain": r["grain"], "split": None, "n": r["n"], "order": r["order"]}
-        if intent == "describe" and not measures:
-            spec["recipe"] = "describe"
-            return spec
+
         if intent == "causal":
             target = [m for m in measures if m in S.outcomes] or measures[-1:]
             other = [m for m in measures if m not in target]
@@ -247,11 +378,8 @@ class Agent:
         if g is not None:
             spec.update(recipe="breakdown", group=g, filters=self.filters_from(r, vals))
             return spec
-        if metric is not None and not r["agg"] and not vals and not r["filters"]:
-            g0 = S.cols("category")[0]
-            return self.ask(r, "recipe", "What about %s?" % S.label(metric),
-                            [("average", "summary"), ("by %s" % S.label(g0), "breakdown"), ("over time", "trend"),
-                             ("distribution", "distribution")], by=g0)
+        if metric is None and not r["rows"] and r["agg"] != "count" and not vals and not r["filters"]:
+            return self.ask(r, "metric", "Which column?", self.pick_cols(("measure", "rate", "category")))
         spec.update(recipe="summary", filters=self.filters_from(r, vals))
         return spec
 
@@ -285,7 +413,7 @@ class Agent:
         S = self.S
         ns, _ = run(where(spec["filters"]), S, None)
         n = len(ns["d"])
-        if n < 30:
+        if n < (1 if spec["recipe"] in ("rows", "head", "tail", "sample", "counts", "shape", "columns", "missing", "duplicates") else 30):
             return {"outcome": "abstain", "say": "Only %d %s match %s: too few to say anything." % (n, S.rows_word, self.R.scope(spec["filters"])),
                     "spec": spec}
         m = spec.get("metric")
@@ -331,6 +459,14 @@ class Agent:
         """the spec in one line: what was understood, in the data's own names"""
         S = self.S
         m = spec.get("metric")
+        if spec["recipe"] in ("profile", "columns", "shape", "duplicates", "memory", "constant", "corr", "cluster", "stats",
+                              "head", "tail", "sample", "missing", "uniques", "outliers", "counts", "quantiles", "normality",
+                              "box", "rows", "crosstab", "correlates"):
+            what = spec["recipe"] + "".join(" " + str(spec[k]) for k in ("metric", "group", "group2") if spec.get(k)) + \
+                (" of " + ", ".join(spec["cols"]) if spec.get("cols") else "")
+            if spec.get("filters"):
+                what += "  where " + " and ".join("%s %s %r" % (c, op, v if not hasattr(v, "item") else v.item()) for c, op, v in spec["filters"])
+            return what
         what = {"describe": "describe the columns", "model": "explain %s with %s" % (m, ", ".join(spec.get("X") or [])),
                 "relationship": "relationship of %s with %s" % (m, spec.get("x")),
                 "distribution": "distribution of %s" % m, "summary": ("%s of %s" % (spec["agg"], m)) if m else "count rows",

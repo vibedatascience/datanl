@@ -66,14 +66,14 @@ def fmt(v, unit=""):
 
 
 def bars(labels, values, path, title, subtitle, unit="", lo=None, hi=None, n=None, ref=None, ref_label="overall",
-         horizontal=True, highlight="max"):
+         horizontal=True, highlight="max", colors=None):
     k = len(labels)
     vals = np.asarray(values, float)
     hi_i = int(np.nanargmax(vals)) if highlight == "max" else int(np.nanargmin(vals))
-    colors = [RED if i == hi_i else SLATE for i in range(k)]
+    colors = colors or [RED if i == hi_i else SLATE for i in range(k)]
     if horizontal:
         fig, ax = new(title, subtitle, h=max(3.6, 0.36 * k + 1.6))
-        fig.subplots_adjust(left=0.2)
+        fig.subplots_adjust(left=min(0.34, 0.035 + 0.0068 * max(len(str(l)) for l in labels)))
         y = np.arange(k)[::-1]
         ax.barh(y, vals, color=colors, height=0.68, alpha=0.92)
         if lo is not None:
@@ -244,27 +244,38 @@ def relation(x, y, path, title, subtitle, xunit="", yunit="", xlabel="", ylabel=
     return save(fig, path)
 
 
-def heat(table, path, title, subtitle, unit="", xlabel="", ylabel=""):
+def heat(table, path, title, subtitle, unit="", xlabel="", ylabel="", color_by=None, color_unit=None):
+    """color_by: a table of the same shape that sets the colours (a lean from the average); the numbers shown stay table's"""
+    import textwrap as _tw
     rows, cols = table.shape
-    fig, ax = new(title, subtitle, h=max(3.6, 0.32 * rows + 1.8), right=0.9)
+    wrap = max(6, int(110 / max(cols, 1)))  # long column names break into lines instead of running into each other
+    table = table.copy()
+    table.columns = ["\n".join(_tw.wrap(str(c), wrap, break_long_words=False)) or str(c) for c in table.columns]
+    lines = max(str(c).count("\n") + 1 for c in table.columns)
+    fig, ax = new(title, subtitle, h=max(3.6, 0.32 * rows + 1.8 + 0.14 * lines), right=0.9)
+    fig.subplots_adjust(left=min(0.3, 0.03 + 0.0068 * max(len(str(r)) for r in table.index)), bottom=(0.5 + 0.15 * lines) / max(3.6, 0.32 * rows + 1.8 + 0.14 * lines))
     v = table.values.astype(float)
-    im = ax.imshow(v, aspect="auto", cmap=SEQ if np.nanmin(v) >= 0 else DIV, interpolation="nearest",
-                   vmin=None if np.nanmin(v) >= 0 else -np.nanmax(abs(v)), vmax=None if np.nanmin(v) >= 0 else np.nanmax(abs(v)))
-    ax.set_xticks(range(cols), [str(c) for c in table.columns])
+    cv = color_by.values.astype(float) if color_by is not None else v
+    signed_ = np.nanmin(cv) < 0
+    lim = np.nanmax(abs(cv))
+    lo_, hi_ = (-lim, lim) if signed_ else (np.nanmin(cv), np.nanmax(cv))
+    im = ax.imshow(cv, aspect="auto", cmap=DIV if signed_ else SEQ, interpolation="nearest", vmin=lo_, vmax=hi_)
+    ax.set_xticks(range(cols), [str(c) for c in table.columns], fontsize=7.5 if cols > 8 else 8.5)
     ax.set_yticks(range(rows), [str(r) for r in table.index])
     if rows * cols <= 300:
-        mx = np.nanmax(abs(v))
         for i in range(rows):
             for j in range(cols):
                 if not np.isnan(v[i, j]):
-                    ax.text(j, i, "%.0f" % v[i, j], ha="center", va="center", fontsize=6.5,
-                            color="white" if abs(v[i, j]) > 0.6 * mx else "#334155")
+                    # white text only on a dark cell: far from the middle of the colour scale
+                    pos = abs(cv[i, j]) / lim if signed_ else (cv[i, j] - lo_) / ((hi_ - lo_) or 1)
+                    ax.text(j, i, ("%.1f" if abs(v[i, j]) < 10 and v[i, j] != int(v[i, j]) else "%.0f") % v[i, j], ha="center", va="center",
+                            fontsize=6.5 if rows * cols > 60 else 8, color="white" if pos > 0.62 else "#334155")
     for s in ax.spines.values():
         s.set_visible(False)
     ax.tick_params(length=0)
     cax = fig.add_axes([0.915, 0.2, 0.012, 0.5])
     cb = fig.colorbar(im, cax=cax)
-    cb.set_label(unit_label(unit), fontsize=8)
+    cb.set_label(color_unit or unit_label(unit), fontsize=8)
     cb.outline.set_visible(False)
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
@@ -301,3 +312,95 @@ def coefs(names, est, lo, hi, path, title, subtitle, xlabel, log=False):
 
 def unit_label(unit):
     return {"min": "minutes", "mi": "miles", "%": "percent", "F": "degrees F", "mph": "mph", "in": "inches"}.get(unit, unit)
+
+
+def box(groups, path, title, subtitle, unit="", clip=(1, 99)):
+    """groups: [(name, values)]; one horizontal box each (median, middle half, 1st-99th percentile whiskers), sorted"""
+    k = len(groups)
+    fig, ax = new(title, subtitle, h=max(3.2, 0.42 * k + 1.8))
+    fig.subplots_adjust(left=0.2)
+    for i, (name, v) in enumerate(groups):
+        y = k - 1 - i
+        q = np.percentile(v, [clip[0], 25, 50, 75, clip[1]])
+        c = RED if i == 0 else SLATE
+        ax.hlines(y, q[0], q[4], color=c, linewidth=1)
+        ax.add_patch(matplotlib.patches.Rectangle((q[1], y - 0.3), q[3] - q[1], 0.6, facecolor=c, alpha=0.25, edgecolor=c))
+        ax.vlines(q[2], y - 0.3, y + 0.3, color=c, linewidth=2)
+        ax.annotate(fmt(q[2], unit), (q[2], y + 0.3), xytext=(0, 2), textcoords="offset points", ha="center", fontsize=7.5, color=c)
+    ax.set_yticks(range(k)[::-1], [g[0] for g in groups])
+    ax.set_ylim(-0.7, k - 0.3)
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
+    ax.set_xlabel(unit_label(unit) + "  (box: middle half; line: median; whiskers: %s-%s percentile)" % (nth(clip[0]), nth(clip[1])))
+    grid(ax, "x")
+    return save(fig, path)
+
+
+def signed(labels, values, path, title, subtitle, xlabel, note=None):
+    """values from -1 to 1, sorted by size; red positive, navy negative"""
+    k = len(labels)
+    fig, ax = new(title, subtitle, h=max(3.2, 0.32 * k + 1.6))
+    fig.subplots_adjust(left=0.24)
+    y = np.arange(k)[::-1]
+    v = np.asarray(values, float)
+    ax.barh(y, v, color=[RED if x > 0 else NAVY for x in v], height=0.66, alpha=0.88)
+    for yi, x, i in zip(y, v, range(k)):
+        ax.text(x + (0.015 if x >= 0 else -0.015), yi, "%+.2f%s" % (x, note[i] if note else ""), va="center",
+                ha="left" if x >= 0 else "right", fontsize=8, color="#334155")
+    ax.axvline(0, color=SLATE, linewidth=0.8)
+    ax.set_yticks(y, labels)
+    ax.set_xlim(min(-0.1, v.min() * 1.3), max(0.1, v.max() * 1.3))
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
+    ax.set_xlabel(xlabel)
+    grid(ax, "x")
+    return save(fig, path)
+
+
+def qq(x, path, title, subtitle, unit=""):
+    from scipy import stats as _st
+    v = np.sort(np.asarray(x, float))
+    if len(v) > 4000:
+        v = v[np.linspace(0, len(v) - 1, 4000).astype(int)]
+    theo = _st.norm.ppf((np.arange(1, len(v) + 1) - 0.5) / len(v))
+    fig, ax = new(title, subtitle, w=12, h=6)
+    ax.scatter(theo, v, s=6, color=NAVY, alpha=0.5, linewidths=0)
+    mu, sd = np.mean(x), np.std(x)
+    ax.plot([theo[0], theo[-1]], [mu + sd * theo[0], mu + sd * theo[-1]], color=RED, linewidth=1.6, label="where a normal curve would put them")
+    ax.legend(loc="upper left", bbox_to_anchor=(0, 1.06), fontsize=8)
+    ax.set_xlabel("normal quantile (standard deviations from the mean)")
+    ax.set_ylabel(unit_label(unit))
+    grid(ax, "y")
+    return save(fig, path)
+
+
+def ecdf(x, path, title, subtitle, unit="", marks=()):
+    v = np.sort(np.asarray(x, float))
+    p = np.arange(1, len(v) + 1) / len(v) * 100
+    fig, ax = new(title, subtitle)
+    ax.plot(v, p, color=NAVY, linewidth=1.8)
+    for name, q in marks:
+        val = np.percentile(v, q)
+        ax.plot([val, val], [0, q], color=RED, linewidth=0.8, linestyle=(0, (3, 2)))
+        ax.annotate("%s %s" % (name, fmt(val, unit)), (val, q), xytext=(4, -10), textcoords="offset points", fontsize=8, color=RED)
+    lo, hi = np.percentile(v, [0.5, 99.5])
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(0, 101)
+    ax.set_ylabel("percent of rows at or below")
+    ax.set_xlabel(unit_label(unit) + "  (0.5th-99.5th percentile shown)")
+    grid(ax, "y")
+    return save(fig, path)
+
+
+def clusters(xy, labels, names, path, title, subtitle):
+    import textwrap as _tw
+    fig, ax = new(title, subtitle, right=0.72)
+    for i, name in enumerate(names):
+        m = labels == i
+        ax.scatter(xy[m, 0], xy[m, 1], s=7, alpha=0.45, color=SERIES[i % len(SERIES)], linewidths=0,
+                   label="\n".join(_tw.wrap(name, 34, break_long_words=False)))
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1), markerscale=3, fontsize=8.5)
+    ax.set_xlabel("component 1 (the direction with the most variation)")
+    ax.set_ylabel("component 2")
+    grid(ax, "y")
+    return save(fig, path)

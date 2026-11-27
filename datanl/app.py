@@ -12,11 +12,12 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .agent import Agent
+from .catalog import questions
 from .schema import Schema
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(HERE, "data")
-ORDER = ["cholesterol_mortality", "flights"]  # the first is the default
+ORDER = ["cholesterol_mortality", "flights", "ai_salary_majors", "ikea_seating"]  # the first is the default
 
 
 def cell(v):
@@ -46,23 +47,28 @@ def first_line(path):
 
 class App:
     def __init__(self):
-        names = [os.path.basename(p)[:-9] for p in glob.glob(os.path.join(DATA, "*.words.md"))
-                 if os.path.exists(p[:-9] + ".csv")]
+        names = [os.path.basename(p)[:-4] for p in glob.glob(os.path.join(DATA, "*.csv"))]  # a words file is optional
         self.names = sorted(names, key=lambda n: (ORDER.index(n) if n in ORDER else 99, n))
-        self.about = {n: first_line(os.path.join(DATA, n + ".words.md")) for n in self.names}
+        self.about = {n: first_line(os.path.join(DATA, n + ".words.md")) if os.path.exists(os.path.join(DATA, n + ".words.md"))
+                      else "%s, no words file: columns are found by their own names" % n for n in self.names}
         self.schemas, self.sessions = {}, {}
         self.lock = threading.Lock()
         self.out = os.path.join(HERE, "out", "app")
 
     def schema(self, name):
         if name not in self.schemas:
-            self.schemas[name] = Schema(os.path.join(DATA, name + ".csv"), os.path.join(DATA, name + ".words.md"))
+            w = os.path.join(DATA, name + ".words.md")
+            self.schemas[name] = Schema(os.path.join(DATA, name + ".csv"), w if os.path.exists(w) else None)
         return self.schemas[name]
 
     def info(self, name):
         s = self.schema(name)
-        return {"name": name, "file": s.name, "about": s.about.strip(), "rows": len(s.df), "cols": s.df.shape[1],
-                "examples": s.examples, "columns": [[c, s.label(c), s.roles[c]] for c in s.df.columns if s.roles[c] != "ignore"]}
+        uses = questions(s)
+        examples = s.examples or [q for g, q, e in uses if q in ("eda", "missing values", "correlation matrix")] + \
+            [q for g, q, e in uses if g in ("number", "label", "number by label", "two numbers")][::4][:8]
+        return {"name": name, "file": s.name, "about": s.about.strip() or "%s rows of %s" % (f"{len(s.df):,}", s.name),
+                "rows": len(s.df), "cols": s.df.shape[1], "examples": examples,
+                "uses": [[g, q] for g, q, e in uses], "columns": [[c, s.label(c), s.roles[c]] for c in s.df.columns if s.roles[c] != "ignore"]}
 
     def ask(self, name, text, session):
         with self.lock:  # one question at a time: matplotlib is not thread-safe, and the box is small

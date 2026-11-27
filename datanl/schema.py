@@ -25,6 +25,7 @@ class Schema:
         self.about = ""
         self.labels, self.units, self.order, self.value_names = {}, {}, {}, {}
         self.outcomes = []
+        self.auto = set()  # phrases made from column names, not from a words file
         self.ignore, self.timeline, self.bins, self.caution, self.examples = [], None, {}, [], []  # columns that are the same result measured differently: never used to explain each other
         self.phrases = {}  # phrase (tuple of words) -> ("col", col) | ("val", col, value) | ("amb", [cols]) | ("rows",)
         self.rows_word = "rows"
@@ -35,6 +36,15 @@ class Schema:
             self.labels.setdefault(c, c.replace("_", " "))
         if words_path and os.path.exists(words_path):
             self._read_words(words_path)
+        # every value of a small category is known by its own name too ("JFK", "Delta Airlines"), words file or not
+        for c, r in self.roles.items():
+            if r == "category" and self.df[c].nunique() <= 500 and c not in self.ignore:
+                for v in self.df[c].dropna().unique():
+                    p = tuple(norm(v).split())
+                    if p and p not in self.phrases:
+                        self.phrases[p] = ("val", c, v)
+                        self.auto.add(p)
+        self._name_phrases()
         for c in self.ignore:  # design columns and ids: not offered, not matched
             self.roles[c] = "ignore"
         self.phrases = {k: v for k, v in self.phrases.items() if not (v[0] in ("col", "val") and v[1] in self.ignore)}
@@ -50,8 +60,9 @@ class Schema:
                     self.roles[c] = "time"
                 else:
                     self.roles[c] = "category" if s.nunique() <= 500 else "id"
-            elif pd.api.types.is_integer_dtype(s) and s.nunique() == len(s) and len(s) > 1000:
-                self.roles[c] = "id"  # a row number or participant id: never averaged
+            elif pd.api.types.is_integer_dtype(s) and ((s.nunique() == len(s) and len(s) >= 50 and s.max() - s.min() < 3 * len(s)) or
+                                                       re.search(r"(^|_)(id|no|num|code|cip\d*|zip|fips|seqn|key)$", c.lower())):
+                self.roles[c] = "id"  # a row number, code or participant id: never averaged
             elif set(s.dropna().unique()) <= {0, 1}:
                 self.roles[c] = "rate"
             elif pd.api.types.is_integer_dtype(s.dropna()) or (s.dropna() % 1 == 0).all() and s.nunique() <= 31:
@@ -121,13 +132,31 @@ class Schema:
             elif section == "order":
                 col, rest = body.split(":", 1)
                 self.order[col.strip()] = [v.strip() for v in rest.split(",")]
-        # every value of a small category is known by its own name too ("JFK", "Delta Airlines")
-        for c, r in self.roles.items():
-            if r == "category" and self.df[c].nunique() <= 500:
-                for v in self.df[c].dropna().unique():
-                    self.phrases.setdefault(tuple(norm(v).split()), ("val", c, v))
 
     # ---- helpers the recipes use
+
+    def _name_phrases(self):
+        """with or without a words file, any part of a column's name finds it: "salary" finds median_starting_salary,
+        and a word two columns share ("salary") asks which one"""
+        stop = {"of", "the", "and", "in", "on", "a", "to", "for", "per", "by", "n", "no", "id", "is", "at", "x", "y", "pct", "num"}
+        hits = {}
+        for c in self.df.columns:
+            if self.roles.get(c) in ("id", "ignore"):
+                continue
+            toks = norm(c).split()
+            for i in range(len(toks)):
+                for j in range(i + 1, min(i + 3, len(toks)) + 1):
+                    p = toks[i:j]
+                    if all(t in stop or t.isdigit() or len(t) < 3 for t in p):
+                        continue
+                    for q in {tuple(p), tuple(p[:-1] + [p[-1] + "s"]), tuple(p[:-1] + [p[-1][:-1]]) if p[-1].endswith("s") else tuple(p)}:
+                        hits.setdefault(q, set()).add(c)
+        for p, cols in hits.items():
+            if p in self.phrases:
+                continue
+            self.auto.add(p)
+            cols = sorted(cols, key=list(self.df.columns).index)
+            self.phrases[p] = ("col", cols[0]) if len(cols) == 1 else ("amb", cols)
 
     def virtual(self, c):
         """a number used as a group ("death rate by age") becomes an ordered column of ranges"""

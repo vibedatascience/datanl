@@ -18,6 +18,23 @@ Render web service: build `pip install -r requirements.txt`, start `HOST=0.0.0.0
 Datasets: every `data/<name>.csv` with a `data/<name>.words.md`. Now: TidyTuesday 2026-11-17 cholesterol and mortality
 (NHANES), and NYC flights 2013 (100k-row sample).
 
+## The 100 generic questions
+
+`datanl/catalog.py` holds 100 questions any table should answer, taken from classic Kaggle EDA notebooks and
+ydata-profiling: overview and data quality (30), one number (20), one label (10), two numbers (10), a number by a label
+(10), two labels (4), a 0/1 target (5), more than two and time (5), rows (4), clusters (2). They are templates filled
+from each dataset's own columns, so `python3 usecases.py` runs all of them on every CSV in `data/`:
+
+| dataset | words file | cases | right |
+|---|---|---|---|
+| cholesterol_mortality | yes | 100 | 100 |
+| flights | yes | 100 | 100 |
+| ai_salary_majors | no | 67 | 67 |
+| ikea_seating | no | 92 | 92 |
+
+Any CSV dropped in `data/` works without a words file: columns are found by any part of their names, values by
+their own text, and a word two columns share ("salary") asks which one.
+
 ## Run
 
 ```

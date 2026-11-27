@@ -41,6 +41,8 @@ details{margin-top:4px}summary{cursor:pointer;color:#0a3069;font-size:11px}
 pre{background:#f8fafc;border:1px solid #e2e8f0;padding:6px;font:10.5px/1.4 "IBM Plex Mono",monospace;overflow:auto;margin:4px 0;white-space:pre}
 .meth td:first-child{color:#64748b;width:28%}
 .empty{color:#94a3b8;padding:14px 0}
+#all{margin-top:3px}#all summary{font-size:11px}
+.ug{margin:3px 0;display:flex;flex-wrap:wrap;gap:3px;align-items:center}.ug b{font-weight:500;color:#64748b;font-size:11px;min-width:110px}
 @media(max-width:900px){.turn{grid-template-columns:1fr}}
 </style></head><body>
 <a class="src" href="https://claude.ai/code/session_01J5FXTNn4o4xbdLxMAQHnFc">source conversation</a>
@@ -50,6 +52,7 @@ pre{background:#f8fafc;border:1px solid #e2e8f0;padding:6px;font:10.5px/1.4 "IBM
   <form id="f"><input type="text" id="q" placeholder="Ask in plain words: death rate by hdl" autocomplete="off" autofocus><button>Ask</button></form>
   <div class="ex" id="ex"></div>
   <div class="cols" id="cols"></div>
+  <details id="all"><summary>all 100 things you can ask, filled in for this dataset</summary><div id="uses"></div></details>
 </div>
 <div id="turns"><div class="empty">Answers appear here, newest first. Every answer comes from a vetted recipe; open "code that ran" under it to see exactly what was computed. It asks when it is not sure.</div></div>
 </main>
@@ -72,6 +75,10 @@ async function pick(name) {
   $("#ex").innerHTML = "<span style='font-size:11px;color:#94a3b8'>try:</span>" + i.examples.map(e => `<span class="chip">${esc(e)}</span>`).join("");
   $("#ex").querySelectorAll(".chip").forEach(c => c.onclick = () => ask(c.textContent));
   $("#cols").innerHTML = "<b>columns:</b> " + i.columns.map(c => esc(c[1])).join(" · ");
+  const groups = {};
+  i.uses.forEach(u => (groups[u[0]] = groups[u[0]] || []).push(u[1]));
+  $("#uses").innerHTML = Object.entries(groups).map(([g, qs]) => `<div class="ug"><b>${esc(g)}</b> ${qs.map(q => `<span class="chip">${esc(q)}</span>`).join("")}</div>`).join("");
+  $("#uses").querySelectorAll(".chip").forEach(c => c.onclick = () => ask(c.textContent));
   $("#turns").innerHTML = `<div class="empty">Ask about ${esc(i.file)}. Answers appear here, newest first.</div>`;
 }
 async function ask(text) {
