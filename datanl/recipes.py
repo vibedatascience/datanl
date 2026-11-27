@@ -533,15 +533,19 @@ class Recipes:
         {self.where(f)}
         p = d[[{y!r}] + {X!r}].dropna()
         dropped = len(d) - len(p)
+        sampled = len(p) > 50000
+        p = p.sample(50000, random_state=0) if sampled else p  # at most 50,000 rows: the fit stays quick on a small server
         Xd = pd.get_dummies(p[{cats!r}].astype(str), drop_first=False, dtype=float)
         ref = {{c: p[c].astype(str).mode()[0] for c in {cats!r}}}  # the most common level is the baseline
         Xd = Xd.drop(columns=['%s_%s' % (c, v) for c, v in ref.items()])
         Z = (p[{nums!r}] - p[{nums!r}].mean()) / p[{nums!r}].std()  # numbers standardized: effect per 1 SD
         Xm = sm.add_constant(pd.concat([Z, Xd], axis=1))
-        M = Xm.sample(min(len(Xm), 50000), random_state=0).values.astype(float)
+        M = Xm.values.astype(float)
+        G = M.T @ M  # one small matrix: a column adds nothing new when the columns' cross-products say so
         keep = []
-        for j, col in enumerate(Xm.columns):  # a column that adds nothing new (non_hdl = total - hdl) is dropped
-            if np.linalg.matrix_rank(M[:, [Xm.columns.get_loc(k) for k in keep] + [j]]) > len(keep):
+        for j, col in enumerate(Xm.columns):  # non_hdl = total - hdl is dropped here
+            idx = [Xm.columns.get_loc(k) for k in keep] + [j]
+            if np.linalg.matrix_rank(G[np.ix_(idx, idx)], tol=1e-8 * np.trace(G)) > len(keep):
                 keep.append(col)
         collinear = [c for c in Xm.columns if c not in keep]
         Xm = Xm[keep]
@@ -616,7 +620,7 @@ class Recipes:
             loss = "mean squared error (ordinary least squares, robust HC3 errors)"
         report = pd.DataFrame({"item": ["Observations", "y (label)", "X (features)", "Preprocessing", "Resampling", "Training",
                                          "Testing", "Loss function", "Score", "Good or not"],
-                               "what": ["%s rows in scope, %s used" % (f"{n_all:,}", f"{n_used:,}"), ytxt,
+                               "what": ["%s rows in scope, %s used%s" % (f"{n_all:,}", f"{n_used:,}", " (a random 50,000 of the complete rows)" if ns["sampled"] else ""), ytxt,
                                         ", ".join(S.label(x) for x in X) + " (%d terms after dummies)" % (len(ns["Xm"].columns) - 1),
                                         "numbers standardized (z); labels one-hot, the most common level as baseline; "
                                         "%s rows with a missing value dropped" % f"{ns['dropped']:,}" +
