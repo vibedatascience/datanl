@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DataNL: data analysis in plain words</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#0f172a;font:13px/1.45 "IBM Plex Sans",system-ui,sans-serif}
+.src{position:fixed;top:2px;right:6px;font-size:10px;color:#fff}
+main{max-width:1600px;margin:0 auto;padding:6px 12px 20px}
+header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;border-bottom:1px solid #e2e8f0;padding:2px 0 6px}
+h1{font:500 22px/1.1 Newsreader,serif;margin:0}
+.sub{color:#64748b;font-size:12px}
+.flow{display:flex;gap:0;margin:6px 0 4px;font-size:11px}
+.flow span{padding:3px 8px;border:1px solid #e2e8f0;border-right:none;background:#f8fafc}
+.flow span:last-child{border-right:1px solid #e2e8f0}
+.flow b{font-weight:600;color:#0a3069}
+.turn{display:grid;grid-template-columns:minmax(330px,34%) 1fr;gap:12px;border-top:1px solid #e2e8f0;padding:8px 0}
+.turn.cont{border-top:1px dashed #e2e8f0}
+.turn.small{grid-template-columns:1fr;padding:5px 0}
+.r img{width:100%;display:block}
+.q{font-weight:600;font-size:14px;margin-bottom:2px}
+.oc{display:inline-block;font:500 10px/1 "IBM Plex Mono",monospace;text-transform:uppercase;padding:3px 5px;margin-right:7px;border-radius:2px;vertical-align:2px}
+.oc.act{background:#ccfbf1;color:#115e59}.oc.ask{background:#e0e7ff;color:#0a3069}
+.oc.approve{background:#fef3c7;color:#92400e}.oc.abstain{background:#fee2e2;color:#991b1b}
+.read{font:11px/1.4 "IBM Plex Mono",monospace;color:#64748b;margin-bottom:4px}
+.typo{background:#fef3c7;color:#92400e;padding:0 3px}
+.say{margin-bottom:5px}
+.chips{margin:2px 0 4px}.chip{display:inline-block;border:1px solid #94a3b8;border-radius:10px;padding:1px 8px;margin-right:4px;font-size:11px}
+table{border-collapse:collapse;width:100%;font-size:11px;margin:4px 0}
+th{text-align:left;font-weight:500;color:#64748b;border-bottom:1px solid #cbd5e1;padding:2px 6px 2px 0}
+td{border-bottom:1px solid #f1f5f9;padding:2px 6px 2px 0;font-variant-numeric:tabular-nums}
+.more{font-size:10px;color:#94a3b8}
+details{margin-top:4px}summary{cursor:pointer;color:#0a3069;font-size:11px}
+pre{background:#f8fafc;border:1px solid #e2e8f0;padding:6px;font:10.5px/1.4 "IBM Plex Mono",monospace;overflow:auto;margin:4px 0;white-space:pre}
+.meth td:first-child{color:#64748b;width:30%}
+footer{border-top:1px solid #e2e8f0;padding-top:6px;color:#64748b;font-size:11px}
+@media(max-width:900px){.turn{grid-template-columns:1fr}}
+</style></head><body>
+<a class="src" href="https://claude.ai/code/session_01J5FXTNn4o4xbdLxMAQHnFc">source conversation</a>
+<main>
+<header><h1>DataNL</h1><span class="sub">Questions in plain words, answered only by vetted analysis recipes. A real session on {{N}} NYC flights (2013). {{COUNTS}}</span></header>
+<div class="flow"><span><b>question</b></span><span>typos fixed</span><span>words file: columns, values</span><span>cue: recipe + aggregation</span><span><b>spec</b></span><span>gate: ask / approve / abstain</span><span>recipe code, values checked</span><span><b>answer + chart + code</b></span></div>
+{{TURNS}}
+<footer>No language model and no generated code: the question becomes a spec, and the spec fills one of 10 recipe templates. The code under each answer is the code that ran.</footer>
+</main></body></html>

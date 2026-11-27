@@ -1,0 +1,54 @@
+# DataNL
+
+Ask a dataset questions in plain words. A small parser turns each question into a spec, and the spec fills one of
+10 vetted analysis recipes. No language model and no generated code: the code shown under each answer is the code that ran.
+
+Built on TermNL's idea (https://github.com/msieur-gab/TermNL): every question ends in act, ask, approve or abstain.
+
+| Outcome | When |
+|---|---|
+| act | understood, every slot filled |
+| ask | a column is ambiguous ("Which delay?"), a slot is missing, or the reading is a guess |
+| approve | the recipe would drop rows (a model with missing values) |
+| abstain | not about this data, a forecast, an action ("book", "send"), or too few rows match |
+
+## Hosted
+
+Render web service: build `pip install -r requirements.txt`, start `HOST=0.0.0.0 python -m datanl.app` (Render sets PORT).
+Datasets: every `data/<name>.csv` with a `data/<name>.words.md`. Now: TidyTuesday 2026-11-17 cholesterol and mortality
+(NHANES), and NYC flights 2013 (100k-row sample).
+
+## Run
+
+```
+pip install pandas numpy scipy statsmodels scikit-learn matplotlib nycflights13
+python3 prep_data.py       # data/flights.csv
+python3 demo.py            # out/demo.html: a 21-turn session on 336,776 NYC flights
+python3 heldout.py         # 40 phrasings, scored
+python3 heldout.py 2       # 20 more
+python3 verify.py          # every number in the demo, recomputed with plain pandas
+```
+
+In your own code: `Agent(Schema("my.csv", "my.words.md")).respond("average revenue by region")`.
+
+## Layout
+
+```
+datanl/schema.py    the CSV and its words file: column roles (time, measure, rate, ordinal, category)
+datanl/parse.py     question -> words, typos, phrases, cues, filters
+datanl/agent.py     reading -> spec, the gate (ask / approve / abstain), follow-ups ("now only for JFK")
+datanl/recipes.py   describe, summary, breakdown, top, trend, compare, distribution, relationship, heatmap, model
+datanl/chart.py     one chart per answer in one house style
+data/flights.words.md   what people call each column and value; the only file a new dataset needs
+```
+
+## A new dataset
+
+Write `<name>.words.md` beside the CSV: `## Columns` (words, unit, label), `## Ambiguous`, `## Values` (nicknames),
+`## Outcomes` (columns never used to explain each other), `## Order`. See `data/flights.words.md`.
+
+## Statistics the recipes fix
+
+Means with a t-based 95% CI and n; groups under 30 rows left out and named; two groups: Welch t-test plus Mann-Whitney
+plus Cohen's d; 3+ groups: Kruskal-Wallis with epsilon squared; shares: z-test or chi-square; relationships: Pearson with
+a Fisher CI plus Spearman; models: 80/20 split, a baseline to beat, robust (HC3) errors, and a full model report.

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DataNL: ask a dataset in plain words</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#0f172a;font:13px/1.45 "IBM Plex Sans",system-ui,sans-serif}
+.src{position:fixed;top:2px;right:6px;font-size:10px;color:#fff}
+main{max-width:1600px;margin:0 auto;padding:4px 12px 20px}
+.top{position:sticky;top:0;background:#fff;z-index:5;border-bottom:1px solid #e2e8f0;padding:4px 0 6px}
+.bar{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+h1{font:500 22px/1.1 Newsreader,serif;margin:0}
+select{font:inherit;font-size:12px;border:1px solid #cbd5e1;border-radius:3px;padding:2px 4px;background:#fff}
+.about{color:#64748b;font-size:12px;flex:1;min-width:300px}
+form{display:flex;gap:6px;margin-top:5px}
+input[type=text]{flex:1;font:inherit;font-size:14px;padding:6px 8px;border:1px solid #94a3b8;border-radius:3px;outline:none}
+input[type=text]:focus{border-color:#0a3069}
+button{font:inherit;font-size:12px;border:1px solid #0a3069;background:#0a3069;color:#fff;border-radius:3px;padding:0 12px;cursor:pointer}
+.ex{margin-top:5px;display:flex;flex-wrap:wrap;gap:4px}
+.chip{display:inline-block;border:1px solid #cbd5e1;border-radius:10px;padding:1px 8px;font-size:11px;cursor:pointer;background:#f8fafc;color:#334155}
+.chip:hover{border-color:#0a3069;color:#0a3069}
+.cols{font-size:10.5px;color:#94a3b8;margin-top:3px}
+.cols b{font-weight:500;color:#64748b}
+.turn{display:grid;grid-template-columns:minmax(330px,34%) 1fr;gap:12px;border-bottom:1px solid #e2e8f0;padding:8px 0}
+.turn.small{grid-template-columns:1fr;padding:6px 0}
+.r img{width:100%;display:block}
+.q{font-weight:600;font-size:14px;margin-bottom:2px}
+.oc{display:inline-block;font:500 10px/1 "IBM Plex Mono",monospace;text-transform:uppercase;padding:3px 5px;margin-right:7px;border-radius:2px;vertical-align:2px}
+.oc.act{background:#ccfbf1;color:#115e59}.oc.ask{background:#e0e7ff;color:#0a3069}
+.oc.approve{background:#fef3c7;color:#92400e}.oc.abstain{background:#fee2e2;color:#991b1b}.oc.wait{background:#f1f5f9;color:#64748b}
+.read{font:11px/1.4 "IBM Plex Mono",monospace;color:#64748b;margin-bottom:4px}
+.typo{background:#fef3c7;color:#92400e;padding:0 3px}
+.say{margin-bottom:5px}
+.chips{margin:3px 0 4px;display:flex;flex-wrap:wrap;gap:4px}
+.chips .chip{background:#fff;border-color:#94a3b8;font-size:12px}
+table{border-collapse:collapse;width:100%;font-size:11px;margin:4px 0}
+th{text-align:left;font-weight:500;color:#64748b;border-bottom:1px solid #cbd5e1;padding:2px 6px 2px 0}
+td{border-bottom:1px solid #f1f5f9;padding:2px 6px 2px 0;font-variant-numeric:tabular-nums}
+.more{font-size:10px;color:#94a3b8}
+details{margin-top:4px}summary{cursor:pointer;color:#0a3069;font-size:11px}
+pre{background:#f8fafc;border:1px solid #e2e8f0;padding:6px;font:10.5px/1.4 "IBM Plex Mono",monospace;overflow:auto;margin:4px 0;white-space:pre}
+.meth td:first-child{color:#64748b;width:28%}
+.empty{color:#94a3b8;padding:14px 0}
+@media(max-width:900px){.turn{grid-template-columns:1fr}}
+</style></head><body>
+<a class="src" href="https://claude.ai/code/session_01J5FXTNn4o4xbdLxMAQHnFc">source conversation</a>
+<main>
+<div class="top">
+  <div class="bar"><h1>DataNL</h1><select id="ds"></select><span class="about" id="about"></span></div>
+  <form id="f"><input type="text" id="q" placeholder="Ask in plain words: death rate by hdl" autocomplete="off" autofocus><button>Ask</button></form>
+  <div class="ex" id="ex"></div>
+  <div class="cols" id="cols"></div>
+</div>
+<div id="turns"><div class="empty">Answers appear here, newest first. Every answer comes from a vetted recipe; open "code that ran" under it to see exactly what was computed. It asks when it is not sure.</div></div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const session = Math.random().toString(36).slice(2);
+let ds = null, busy = false;
+
+async function loadList() {
+  const list = await (await fetch("/api/datasets")).json();
+  $("#ds").innerHTML = list.map(d => `<option value="${esc(d.name)}">${esc(d.name.replace(/_/g, " "))}</option>`).join("");
+  $("#ds").onchange = () => pick($("#ds").value);
+  pick(new URLSearchParams(location.search).get("data") || list[0].name);
+}
+async function pick(name) {
+  ds = name; $("#ds").value = name;
+  const i = await (await fetch("/api/dataset/" + name)).json();
+  $("#about").textContent = `${i.rows.toLocaleString()} rows, ${i.cols} columns. ${i.about}`;
+  $("#ex").innerHTML = "<span style='font-size:11px;color:#94a3b8'>try:</span>" + i.examples.map(e => `<span class="chip">${esc(e)}</span>`).join("");
+  $("#ex").querySelectorAll(".chip").forEach(c => c.onclick = () => ask(c.textContent));
+  $("#cols").innerHTML = "<b>columns:</b> " + i.columns.map(c => esc(c[1])).join(" · ");
+  $("#turns").innerHTML = `<div class="empty">Ask about ${esc(i.file)}. Answers appear here, newest first.</div>`;
+}
+async function ask(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  busy = true; $("#q").value = "";
+  const sec = document.createElement("section");
+  sec.className = "turn small";
+  sec.innerHTML = `<div class="l"><div class="q"><span class="oc wait">...</span>${esc(text)}</div></div>`;
+  const e = $("#turns .empty"); if (e) e.remove();
+  $("#turns").prepend(sec);
+  window.scrollTo({top: 0});
+  try {
+    const r = await (await fetch("/api/ask", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({text, session, dataset: ds})})).json();
+    render(sec, text, r);
+  } catch (err) {
+    sec.innerHTML = `<div class="l"><div class="q"><span class="oc abstain">error</span>${esc(text)}</div><div class="say">The server did not answer. If it was asleep, it takes about a minute to wake; try again.</div></div>`;
+  }
+  busy = false; $("#q").focus();
+}
+function render(sec, text, r) {
+  const typos = (r.typos || []).map(t => `<span class="typo">${esc(t[0])} &rarr; ${esc(t[1])}</span>`).join(" ");
+  let left = `<div class="q"><span class="oc ${r.outcome}">${r.outcome}</span>${esc(text)}</div>`;
+  if (r.read) left += `<div class="read">read as: ${esc(r.read)} ${typos}</div>`;
+  left += `<div class="say">${esc(r.say)}</div>`;
+  if (r.chips && r.chips.length) left += `<div class="chips">${r.chips.map(c => `<span class="chip">${esc(c)}</span>`).join("")}</div>`;
+  if (r.outcome === "act") {
+    left += r.table || "";
+    const meth = (r.method || []).map(m => `<tr><td>${esc(m[0])}</td><td>${esc(m[1])}</td></tr>`).join("");
+    left += `<details><summary>code that ran (${r.ms} ms) and method</summary><pre>${esc(r.code)}</pre><table class="meth">${meth}</table></details>`;
+  }
+  const right = r.chart ? `<div class="r"><img src="${r.chart}" alt="${esc(r.title)}"></div>` : "";
+  sec.className = "turn" + (right ? "" : " small");
+  sec.innerHTML = `<div class="l">${left}</div>${right}`;
+  sec.querySelectorAll(".chips .chip").forEach(c => c.onclick = () => ask(c.textContent));
+}
+$("#f").onsubmit = ev => { ev.preventDefault(); ask($("#q").value); };
+loadList();
+</script>
+</body></html>

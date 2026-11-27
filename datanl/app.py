@@ -1,0 +1,155 @@
+"""python3 -m datanl.app   (PORT and HOST from the environment, as Render sets them)
+
+A chat page for every dataset in data/ that has a words file: type a question, get the answer, the chart,
+the table and the code that ran. Standard library server. A dataset is loaded the first time it is asked about."""
+import base64
+import glob
+import html
+import json
+import os
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from .agent import Agent
+from .schema import Schema
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(HERE, "data")
+ORDER = ["cholesterol_mortality", "flights"]  # the first is the default
+
+
+def cell(v):
+    if isinstance(v, float):
+        return "" if v != v else ("%.2f" % v if abs(v) < 1000 else f"{v:,.0f}")
+    if isinstance(v, int) and abs(v) >= 1000:
+        return f"{v:,}"
+    return str(v)
+
+
+def table(df, rows=15):
+    if df is None:
+        return ""
+    d = df.head(rows)
+    head = "".join("<th>%s</th>" % html.escape(str(c)) for c in d.columns)
+    body = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % html.escape(cell(v)) for v in r) for r in d.itertuples(index=False))
+    more = "<div class=more>%d of %d rows</div>" % (len(d), len(df)) if len(df) > rows else ""
+    return "<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>%s" % (head, body, more)
+
+
+def first_line(path):
+    for line in open(path, encoding="utf-8"):
+        if line.strip() and not line.startswith("#"):
+            return line.strip()
+    return ""
+
+
+class App:
+    def __init__(self):
+        names = [os.path.basename(p)[:-9] for p in glob.glob(os.path.join(DATA, "*.words.md"))
+                 if os.path.exists(p[:-9] + ".csv")]
+        self.names = sorted(names, key=lambda n: (ORDER.index(n) if n in ORDER else 99, n))
+        self.about = {n: first_line(os.path.join(DATA, n + ".words.md")) for n in self.names}
+        self.schemas, self.sessions = {}, {}
+        self.lock = threading.Lock()
+        self.out = os.path.join(HERE, "out", "app")
+
+    def schema(self, name):
+        if name not in self.schemas:
+            self.schemas[name] = Schema(os.path.join(DATA, name + ".csv"), os.path.join(DATA, name + ".words.md"))
+        return self.schemas[name]
+
+    def info(self, name):
+        s = self.schema(name)
+        return {"name": name, "file": s.name, "about": s.about.strip(), "rows": len(s.df), "cols": s.df.shape[1],
+                "examples": s.examples, "columns": [[c, s.label(c), s.roles[c]] for c in s.df.columns if s.roles[c] != "ignore"]}
+
+    def ask(self, name, text, session):
+        with self.lock:  # one question at a time: matplotlib is not thread-safe, and the box is small
+            s = self.schema(name)
+            key = (session, name)
+            if key not in self.sessions:
+                if len(self.sessions) > 500:
+                    self.sessions.clear()
+                self.sessions[key] = Agent(s, outdir=self.out)
+            a = self.sessions[key]
+            t0 = time.time()
+            try:
+                r = a.respond(text)
+            except Exception as e:  # a recipe that fails says so; it never guesses
+                a.pending = None
+                return {"outcome": "abstain", "say": "That broke inside a recipe (%s). Try asking it another way." % type(e).__name__}
+            ms = int(1000 * (time.time() - t0))
+        out = {k: r.get(k) for k in ("outcome", "say", "read", "chips", "title")}
+        out["typos"] = r.get("typos") or []
+        out["ms"] = ms
+        if r.get("chart") and os.path.exists(r["chart"]):
+            out["chart"] = "data:image/png;base64," + base64.b64encode(open(r["chart"], "rb").read()).decode()
+            os.remove(r["chart"])
+        if r["outcome"] == "act":
+            out["table"] = table(r.get("table")) + (table(r["table2"], 10) if r.get("table2") is not None else "")
+            out["code"] = r.get("code")
+            out["method"] = [[str(k), str(v)] for k, v in r.get("method", [])]
+        return out
+
+
+def handler(app):
+    page = open(os.path.join(HERE, "chat.html"), encoding="utf-8").read()
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def send(self, code, body, kind):
+            b = body.encode() if isinstance(body, str) else body
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_HEAD(self):
+            self.send(200, "", "text/plain")
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path in ("/", "/index.html"):
+                return self.send(200, page, "text/html; charset=utf-8")
+            if path == "/api/datasets":
+                return self.send(200, json.dumps([{"name": n, "about": app.about[n]} for n in app.names]), "application/json")
+            if path.startswith("/api/dataset/"):
+                n = path.rsplit("/", 1)[1]
+                if n in app.names:
+                    return self.send(200, json.dumps(app.info(n)), "application/json")
+            if path == "/favicon.ico":
+                return self.send(204, "", "image/x-icon")
+            if path == "/healthz":
+                return self.send(200, "ok", "text/plain")
+            self.send(404, "not found", "text/plain")
+
+        def do_POST(self):
+            if self.path != "/api/ask":
+                return self.send(404, "not found", "text/plain")
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4000)) or b"{}")
+            except ValueError:
+                return self.send(400, json.dumps({"error": "bad json"}), "application/json")
+            text = str(body.get("text") or "").strip()[:300]
+            name = body.get("dataset") or app.names[0]
+            if not text or name not in app.names:
+                return self.send(400, json.dumps({"error": "empty question or unknown dataset"}), "application/json")
+            self.send(200, json.dumps(app.ask(name, text, str(body.get("session", "default"))[:64])), "application/json")
+    return H
+
+
+def main():
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "8820"))
+    app = App()
+    print("DataNL on http://%s:%d  datasets: %s" % (host, port, ", ".join(app.names)), flush=True)
+    ThreadingHTTPServer((host, port), handler(app)).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

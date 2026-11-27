@@ -1,0 +1,23 @@
+# written after the fixes, never run before scoring
+CASES = [
+    ("which nyc airport has the worst arrival delays", "top", "arr_delay", "origin"),
+    ("average air time per destination", "breakdown", "air_time", "dest"),
+    ("how often are jetblue flights late", "summary", "late", None),
+    ("delays in february", None, None, None),
+    ("weekly departure delay trend", "trend", "dep_delay", None),
+    ("is southwest slower than delta in the air", "compare", "air_time", "airline"),
+    ("compare lateness across airlines", None, None, "airline"),
+    ("distribution of departure delay at laguardia", "distribution", "dep_delay", None),
+    ("link between wind speed and arrival delay", "relationship", "arr_delay", "wind_speed"),
+    ("what drives departure delays at jfk", "model", "dep_delay", None),
+    ("top 7 destinations by average arrival delay", "top", "arr_delay", "dest"),
+    ("least busy airline", "top", None, "airline"),
+    ("count of flights to chicago in july", "summary", None, None),
+    ("late rate by airport", "breakdown", "late", "origin"),
+    ("average temperature by month", "breakdown", "temp", "month"),
+    ("arrival delay by hour and airport", "heatmap", "arr_delay", "hour"),
+    ("are saturday flights late less often than friday ones", "compare", "late", "weekday"),
+    ("cancel my flight", "abstain", None, None),
+    ("what will delays look like next year", "abstain", None, None),
+    ("whats the best airline to fly", "abstain", None, None),
+]

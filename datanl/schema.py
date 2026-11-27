@@ -1,0 +1,159 @@
+"""The dataset and its words: what each column is, what people call it, and what its values are called.
+
+A column's role decides what a recipe may do with it:
+  time      a date: the x of a trend
+  measure   a number to average, sum or spread (delay, distance)
+  rate      a 0/1 column: its mean is a share (late)
+  ordinal   a small whole number with an order (month, hour): a group, or a trend's x
+  category  a label (airline, airport): a group or a filter
+"""
+import os
+import re
+
+import pandas as pd
+
+
+def norm(s):
+    return " ".join(re.findall(r"[a-z0-9]+", str(s).lower()))
+
+
+class Schema:
+    def __init__(self, csv_path, words_path=None):
+        self.path = csv_path
+        self.df = pd.read_csv(csv_path)
+        self.name = os.path.basename(csv_path)
+        self.about = ""
+        self.labels, self.units, self.order, self.value_names = {}, {}, {}, {}
+        self.outcomes = []
+        self.ignore, self.timeline, self.bins, self.caution, self.examples = [], None, {}, [], []  # columns that are the same result measured differently: never used to explain each other
+        self.phrases = {}  # phrase (tuple of words) -> ("col", col) | ("val", col, value) | ("amb", [cols]) | ("rows",)
+        self.rows_word = "rows"
+        self.roles = {}
+        self._infer()
+        for c in self.df.columns:  # a column is always known by its own name
+            self.phrases.setdefault(tuple(norm(c).split()), ("col", c))
+            self.labels.setdefault(c, c.replace("_", " "))
+        if words_path and os.path.exists(words_path):
+            self._read_words(words_path)
+        for c in self.ignore:  # design columns and ids: not offered, not matched
+            self.roles[c] = "ignore"
+        self.phrases = {k: v for k, v in self.phrases.items() if not (v[0] in ("col", "val") and v[1] in self.ignore)}
+        for c, vals in self.order.items():
+            self.df[c] = pd.Categorical(self.df[c], categories=vals, ordered=True)
+
+    def _infer(self):
+        for c in self.df.columns:
+            s = self.df[c]
+            if s.dtype == object or str(s.dtype).startswith("str"):
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", str(s.dropna().iloc[0])):
+                    self.df[c] = pd.to_datetime(s)
+                    self.roles[c] = "time"
+                else:
+                    self.roles[c] = "category" if s.nunique() <= 500 else "id"
+            elif pd.api.types.is_integer_dtype(s) and s.nunique() == len(s) and len(s) > 1000:
+                self.roles[c] = "id"  # a row number or participant id: never averaged
+            elif set(s.dropna().unique()) <= {0, 1}:
+                self.roles[c] = "rate"
+            elif pd.api.types.is_integer_dtype(s.dropna()) or (s.dropna() % 1 == 0).all() and s.nunique() <= 31:
+                self.roles[c] = "ordinal" if s.nunique() <= 31 else "measure"
+            else:
+                self.roles[c] = "measure"
+
+    def _read_words(self, path):
+        section = None
+        for line in open(path, encoding="utf-8"):
+            line = line.rstrip()
+            if line.startswith("## "):
+                section = line[3:].strip().lower()
+                continue
+            if section is None and line and not line.startswith("#"):
+                self.about += line + " "
+            if not line.startswith("- "):
+                continue
+            body = line[2:]
+            if section == "rows":
+                words = [w.strip() for w in body.split(",")]
+                self.rows_word = words[0]
+                for w in words:
+                    self.phrases[tuple(norm(w).split())] = ("rows",)
+            elif section == "columns":
+                col, rest = body.split(":", 1)
+                parts = [p.strip() for p in rest.split("|")]
+                for w in parts[0].split(","):
+                    self.phrases[tuple(norm(w).split())] = ("col", col.strip())
+                for p in parts[1:]:
+                    k, _, v = p.partition(":")
+                    if k.strip() == "unit":
+                        self.units[col.strip()] = v.strip()
+                    elif k.strip() == "label":
+                        self.labels[col.strip()] = v.strip()
+            elif section == "ambiguous":
+                words, cols = body.split(":", 1)
+                cols = [c.strip() for c in cols.split(",")]
+                for w in words.split(","):
+                    self.phrases[tuple(norm(w).split())] = ("amb", cols)
+            elif section == "values":
+                col, rest = body.split(":", 1)
+                col = col.strip()
+                for item in rest.split("|"):
+                    value, _, names = item.partition("=")
+                    value = value.strip()
+                    if pd.api.types.is_numeric_dtype(self.df[col]):
+                        value = type(self.df[col].dropna().iloc[0].item())(value)
+                    first = names.split(",")[0].strip()
+                    self.value_names.setdefault((col, value), first)
+                    for w in names.split(","):
+                        if w.strip():
+                            self.phrases[tuple(norm(w).split())] = ("val", col, value)
+            elif section == "try":
+                self.examples.append(body.strip())
+            elif section == "time":
+                self.timeline = body.strip()
+            elif section == "bins":
+                col, rest = body.split(":", 1)
+                self.bins[col.strip()] = [float(x) for x in rest.split(",")]
+            elif section == "ignore":
+                self.ignore += [c.strip() for c in body.split(",")]
+            elif section == "caution":
+                self.caution.append(body.strip())
+            elif section == "outcomes":
+                self.outcomes = [c.strip() for c in body.split(",")]
+            elif section == "order":
+                col, rest = body.split(":", 1)
+                self.order[col.strip()] = [v.strip() for v in rest.split(",")]
+        # every value of a small category is known by its own name too ("JFK", "Delta Airlines")
+        for c, r in self.roles.items():
+            if r == "category" and self.df[c].nunique() <= 500:
+                for v in self.df[c].dropna().unique():
+                    self.phrases.setdefault(tuple(norm(v).split()), ("val", c, v))
+
+    # ---- helpers the recipes use
+
+    def virtual(self, c):
+        """a number used as a group ("death rate by age") becomes an ordered column of ranges"""
+        name = c + " group"
+        self.roles[name] = "ordinal"
+        self.labels[name] = self.label(c) + " group"
+        return name
+
+    def label(self, c):
+        return self.labels.get(c, c)
+
+    def unit(self, c):
+        return self.units.get(c, "")
+
+    def cols(self, *roles):
+        return [c for c, r in self.roles.items() if r in roles]
+
+    def describe(self):
+        rows = []
+        for c in self.df.columns:
+            s = self.df[c]
+            ex = s.dropna()
+            rows.append({
+                "column": c, "means": self.label(c), "role": self.roles[c],
+                "missing": "%.1f%%" % (100 * s.isna().mean()),
+                "unique": s.nunique(),
+                "example": ", ".join(str(v)[:16] for v in ex.drop_duplicates().head(3)),
+            })
+        return pd.DataFrame(rows)

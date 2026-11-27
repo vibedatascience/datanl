@@ -1,0 +1,25 @@
+what's in this data
+average departure delay by airline
+now only for JFK
+how has the delay changed over the year
+arrival
+
+compare arrival delays between JFK and LaGuardia
+top 10 destinations by number of flights
+what's the distribution of air time
+relationship between distance and air time
+average departure delay by hour and month
+what drives arrival delay
+yes
+what predicts a flight being late
+yes
+avrage dep delay for united in july
+does rain cause delays
+departure
+yes
+what's the weather tomorrow
+how many flights from newark
+share of late flights by weekday
+is united worse than others at arriving late
+departure delay
+by airline
